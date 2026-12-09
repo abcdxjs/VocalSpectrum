@@ -266,7 +266,7 @@ Source/
                         滤波器、标记、导出数据；MacApeFormat；PianoTone
   UI/                   MainWindow（工具栏 + 菜单栏）、SpectrogramView、SpectrumView、
                         KeyboardView、SettingWindow、ExportWindow、UiScale（高 DPI）
-JUCE/                   JUCE 9 检出（构建实际读哪几部分见下表）
+JUCE/                   JUCE 9 检出；构建真正读到的是 CMakeLists.txt、modules/ 和 extras/Build
 ThirdParty/MACDll/      Monkey's Audio 解码 DLL 及其 BSD-3 许可证
 i18n/                   zh.txt、en.txt
 docs/                   两份 README 开头用的那张界面截图
@@ -276,31 +276,11 @@ README.md / README_zh.md
 .gitignore
 ```
 
-### 要传上去的到底需要哪些
-
-左边那份是"克隆下来就能配置并构建"的最小集合；本地磁盘上的东西比这多，划这条线的是 `.gitignore`。
-
-| 要传 | 原因 |
-|---|---|
-| `Source/`、`i18n/`、`CMakeLists.txt`、`LICENSE`、两份 README、`.gitignore` | 程序本身 |
-| `docs/VocalSpectrum.png` | 两份 README 开头用的那张界面截图 |
-| `ThirdParty/MACDll/MACDll64.dll` + `LICENSE.txt` | `.ape` 解码用；构建会自动拷到 exe 旁 |
-| `JUCE/CMakeLists.txt` | `add_subdirectory(JUCE)` 读的就是它 |
-| `JUCE/modules/`（约 62 MB） | 应用编译依赖的全部库，连同各文件头的版权声明、`JUCE/LICENSE.md`、`JUCE/JUCE.spdx.json` |
-| `JUCE/extras/Build/`（约 0.5 MB） | `juceaide` 与那些 CMake 辅助脚本；JUCE 根 CMakeLists 无条件配置它 |
-
-| 不传 | 原因 |
-|---|---|
-| `JUCE/examples/`、`JUCE/docs/`、`JUCE/Projucer.exe`、`JUCE/DemoRunner.exe`，以及 `JUCE/extras/` 里除 `Build` 之外的全部 | 本构建根本走不到的工具与示例，合计约 75 MB |
-| `build/` | 构建产物；里面还有 exe 旁那份 `settings.ini`，记的是本机的真实路径与文件名 |
-| `test/`（约 94 MB） | 测量用的样例音频，程序不读它。哪一段对照值得展示，可以单独传那一个文件 |
-| `backup/`、`VoceVista界面截图/`、`测试截图和问题/`、`建议.docx` | 拿来和 VoceVista 对照的工作材料 |
-
 ## 改动如何验证
 
 没有自动化测试。改完是靠打开样例音频——定调音、颤音、次谐波、长文件，以及上面格式表里每种容器里的
 文件——把图与 VoceVista 对同一段音频的输出做比较：音高线对它的基频读数、泛音线的粗细与亮度对它的
-截图、音名对它的坐标轴。这些样例放在本地的 `test/` 目录里，不随仓库发布（见上面那份清单）；哪一段
+截图、音名对它的坐标轴。这些样例放在本地的 `test/` 目录里，不随仓库发布；哪一段
 对照值得展示，可以单独把那一个文件传上去。分析是确定性的，同一个文件给出同样的列，这才让截图比较
 有意义。
 

@@ -169,19 +169,19 @@ describe the program rather than the reading of a voice.
 
 ## The settings page
 
-Opened from **设置 Settings** in the menu bar. Nothing takes effect until **应用** or **确定** commits
+Opened from **设置 Settings** in the menu bar. Nothing takes effect until **Apply** or **OK** commits
 it, because a new frequency range costs a fresh pass over the file and must not re-run on every
 keystroke.
 
 | Group | Items |
 |---|---|
-| Frequency Scale | lower and upper bound (note list and Hz, both directions), shift both bounds an octave, notation (scientific / Helmholtz) |
-| Analyzer | spectrogram resolution, spectrum resolution, updates per second, pitch detection window, detect frequency range |
+| Frequency scale | lower and upper bound (note list and Hz, both directions), shift both bounds an octave, notation (scientific / Helmholtz) |
+| Analyzer settings | spectrogram resolution, spectrum resolution, updates per second, pitch detection window, detect frequency range |
 | Interface | instantaneous-spectrum pane width (% of window), total dB span of the colour scale, pitch line on/off and colour, instantaneous-spectrum orientation (horizontal / vertical), language |
-| Other | threads the long-term pass may use (ceiling is the machine's own count), reopen last time's files at start |
+| Other | threads the long-term pass may use (ceiling is the machine's own count), reopen last time's files at start, recording sample rate (44100 or 48000 Hz) |
 
-**全部设为默认** fills the page with the shipped defaults without committing them; **取消** drops
-whatever the page holds.
+**Restore Defaults** fills the page with the shipped defaults without committing them; **Cancel**
+drops whatever the page holds.
 
 The pitch line's colour uses the Windows colour dialog. The language and the session checkbox are the
 two items that describe a *later* run: they are written on commit but read at the next start.
@@ -301,7 +301,7 @@ Source/
                         filters, markers, export data; MacApeFormat; PianoTone
   UI/                   MainWindow + toolbar + menu bar, SpectrogramView, SpectrumView,
                         KeyboardView, SettingWindow, ExportWindow, UiScale (high-DPI)
-JUCE/                   a JUCE 9 checkout (see the list below for what the build reads)
+JUCE/                   a JUCE 9 checkout; the build reads CMakeLists.txt, modules/ and extras/Build
 ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence
 i18n/                   zh.txt, en.txt
 docs/                   the screenshot the two READMEs open with
@@ -311,35 +311,14 @@ README.md / README_zh.md
 .gitignore
 ```
 
-### What the published repository needs
-
-Everything on the left is what a clone must contain to configure and build; the local disk keeps more
-than that, and `.gitignore` is what draws the line.
-
-| Publish | Why |
-|---|---|
-| `Source/`, `i18n/`, `CMakeLists.txt`, `LICENSE`, the two READMEs, `.gitignore` | the program |
-| `docs/VocalSpectrum.png` | the screenshot both READMEs open with |
-| `ThirdParty/MACDll/MACDll64.dll` + `LICENSE.txt` | `.ape` decoding; copied next to the exe by the build |
-| `JUCE/CMakeLists.txt` | what `add_subdirectory(JUCE)` reads |
-| `JUCE/modules/` (~62 MB) | every library the app compiles against, with its licence headers and `JUCE/LICENSE.md`, `JUCE/JUCE.spdx.json` |
-| `JUCE/extras/Build/` (~0.5 MB) | `juceaide` and the CMake helpers; the root file configures it unconditionally |
-
-| Leave out | Why |
-|---|---|
-| `JUCE/examples/`, `JUCE/docs/`, `JUCE/Projucer.exe`, `JUCE/DemoRunner.exe`, and every `JUCE/extras/*` except `Build` | tooling and demos this build never reaches; ~75 MB |
-| `build/` | generated, and it holds the `settings.ini` written beside the exe — real paths and file names from the machine it ran on |
-| `test/` (~94 MB) | sample audio used for measurement; the program does not read it. Any file from it can be published separately if a comparison is worth showing |
-| `backup/`, `VoceVista界面截图/`, `测试截图和问题/`, `建议.docx` | working material kept for comparison with VoceVista |
-
 ## Verifying a change
 
 There is no automated test suite. Changes are checked by opening sample audio — tones, vibrato,
 subharmonics, long files, files in every container listed above — and comparing the picture with
 VoceVista's own output on the same audio: the pitch trace against its reported fundamental, harmonic
 line thickness and brightness against its screenshots, and the note labels against its axis. Those
-samples live in a local `test/` folder that is not published (see the list above); any of them can be
-added separately when a comparison is worth showing. The analysis is deterministic, so the same file
+samples live in a local `test/` folder that is not part of the repository; any of them can be added
+separately when a comparison is worth showing. The analysis is deterministic, so the same file
 gives the same columns, and that is what makes a screenshot comparison meaningful.
 
 ## Third-party code and licensing
@@ -395,7 +374,7 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
 
 - The **stereo / mono** box in the toolbar is remembered but is not wired to anything yet; capture is
   mixed down to mono either way, and opening a file is unaffected by it.
-- The **total dB span** of the colour scale (the settings page's 音量dB总范围 row and the toolbar's
+- The **total dB span** of the colour scale (the settings page's **Level Range** row and the toolbar's
   contrast slider, which are the same number) is not written to `settings.ini`, so it returns to its
   default at the next start.
 - Octave disambiguation of a sung pitch cannot be decided from a single frame. The whole-file trace
