@@ -1,0 +1,36 @@
+# Build output. This is also where settings.ini ends up beside the executable, and that file holds
+# real paths and file names from the machine it ran on -- it is the user's, not the project's.
+build/
+out/
+.vs/
+*.user
+CMakeCache.txt
+CMakeSettings.json
+
+# The settings file if anything ever writes one into the source tree instead of the build folder.
+settings.ini
+
+# Working material kept on disk for comparison with VoceVista. None of it is needed to build or run
+# the program: backup/ is dated snapshots of files under experiment, test/ is 94 MB of sample audio
+# used for measurement, the two screenshot folders and 建议.docx are reference notes.
+backup/
+test/
+VoceVista界面截图/
+测试截图和问题/
+建议.docx
+
+# JUCE. The checkout stays where it is on disk; only CMakeLists.txt, modules/ and extras/Build are
+# read by this project's build, so the rest is left out of what is published. The two executables at
+# the top are JUCE's own prebuilt tools, 11 MB and 19 MB, and nothing here runs them.
+JUCE/examples/
+JUCE/docs/
+JUCE/Projucer.exe
+JUCE/DemoRunner.exe
+JUCE/extras/AudioPerformanceTest/
+JUCE/extras/AudioPluginHost/
+JUCE/extras/BinaryBuilder/
+JUCE/extras/NetworkGraphicsDemo/
+JUCE/extras/Projucer/
+JUCE/extras/SBOM/
+JUCE/extras/UnitTestRunner/
+JUCE/extras/WindowsDLL/
