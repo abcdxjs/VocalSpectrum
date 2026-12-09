@@ -556,7 +556,7 @@ juce::String writeRecording (const float* const* channelData, int numChannels, i
 
     const auto options = juce::AudioFormatWriterOptions()
                             .withSampleRate (sampleRate)
-                            .withNumChannels (1)
+                            .withNumChannels (numChannels)
                             .withBitsPerSample (24)
                             .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::integral);
 
