@@ -6,6 +6,13 @@ analysis: a scrolling long-term spectrogram with a pitch trace over it, an insta
 panel, a piano keyboard that plays tones, region markers, playback band-pass filters, recording, and
 image export.
 
+![The VocalSpectrum main window](docs/VocalSpectrum.png)
+
+*The window: the piano keyboard and its Hz column at the left, the long-term spectrogram with the
+pitch trace over it in the middle, and the instantaneous spectrum of the frame under the playhead on
+the right. The audio open here is a four-second sweep of sung overtones, so the harmonics are the
+horizontal lines and the pitch changes are the steps they make together.*
+
 VocalSpectrum is an independent project. It is not affiliated with, endorsed by, or derived from
 VoceVista's source code or its binary — the reference for it is VoceVista's behaviour, its
 documented parameter names, and screenshots of its output used for measurement. VoceVista is made by
@@ -298,6 +305,7 @@ Source/
 JUCE/                   a JUCE 9 checkout (see the list below for what the build reads)
 ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence
 i18n/                   zh.txt, en.txt
+docs/                   the screenshot the two READMEs open with
 CMakeLists.txt          the project file
 LICENSE                 the AGPL-3.0 text the application is offered under
 README.md / README_zh.md
@@ -312,6 +320,7 @@ than that, and `.gitignore` is what draws the line.
 | Publish | Why |
 |---|---|
 | `Source/`, `i18n/`, `CMakeLists.txt`, `LICENSE`, the two READMEs, `.gitignore` | the program |
+| `docs/VocalSpectrum.png` | the screenshot both READMEs open with |
 | `ThirdParty/MACDll/MACDll64.dll` + `LICENSE.txt` | `.ape` decoding; copied next to the exe by the build |
 | `JUCE/CMakeLists.txt` | what `add_subdirectory(JUCE)` reads |
 | `JUCE/modules/` (~62 MB) | every library the app compiles against, with its licence headers and `JUCE/LICENSE.md`, `JUCE/JUCE.spdx.json` |

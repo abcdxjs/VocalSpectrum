@@ -4,6 +4,11 @@
 [VoceVista](https://www.sygyt.com) 在歌唱与语音分析上的核心功能：带音高线的长时滚动频谱图、瞬时频谱
 面板、可点击发声的钢琴键盘、区域标记、回放带通滤波器、录音，以及图像导出。
 
+![VocalSpectrum 主界面](docs/VocalSpectrum.png)
+
+*画面：左侧是钢琴键盘和它的 Hz 列，中间是带音高线的长时频谱图，右边是播放头那一帧的瞬时频谱。这里打开
+的音频是一段四秒的歌唱泛音扫描，所以那些横线就是各个泛音，它们一起迈的台阶就是音高变化。*
+
 VocalSpectrum 是独立项目，与 VoceVista 无隶属、无授权、也不来自它的源码或二进制——参照的是它的行为、
 它公开的参数名称，以及用于测量的它的输出截图。VoceVista 由 Sygyt Software 制作：<https://www.sygyt.com>。
 
@@ -264,6 +269,7 @@ Source/
 JUCE/                   JUCE 9 检出（构建实际读哪几部分见下表）
 ThirdParty/MACDll/      Monkey's Audio 解码 DLL 及其 BSD-3 许可证
 i18n/                   zh.txt、en.txt
+docs/                   两份 README 开头用的那张界面截图
 CMakeLists.txt          工程文件
 LICENSE                 本应用所依据的 AGPL-3.0 许可全文
 README.md / README_zh.md
@@ -277,6 +283,7 @@ README.md / README_zh.md
 | 要传 | 原因 |
 |---|---|
 | `Source/`、`i18n/`、`CMakeLists.txt`、`LICENSE`、两份 README、`.gitignore` | 程序本身 |
+| `docs/VocalSpectrum.png` | 两份 README 开头用的那张界面截图 |
 | `ThirdParty/MACDll/MACDll64.dll` + `LICENSE.txt` | `.ape` 解码用；构建会自动拷到 exe 旁 |
 | `JUCE/CMakeLists.txt` | `add_subdirectory(JUCE)` 读的就是它 |
 | `JUCE/modules/`（约 62 MB） | 应用编译依赖的全部库，连同各文件头的版权声明、`JUCE/LICENSE.md`、`JUCE/JUCE.spdx.json` |

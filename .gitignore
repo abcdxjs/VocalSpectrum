@@ -1,6 +1,9 @@
 # Build output. This is also where settings.ini ends up beside the executable, and that file holds
 # real paths and file names from the machine it ran on -- it is the user's, not the project's.
-build/
+# Anchored at the root on purpose: an unanchored `build/` also swallows JUCE/extras/Build, because
+# Windows reports its paths case-insensitively and git honours that, and the build needs that
+# folder -- JUCE/CMakeLists.txt does add_subdirectory(extras/Build) unconditionally.
+/build/
 out/
 .vs/
 *.user
