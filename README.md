@@ -6,13 +6,6 @@ analysis: a scrolling long-term spectrogram with a pitch trace over it, an insta
 panel, a piano keyboard that plays tones, region markers, playback band-pass filters, recording, and
 image export.
 
-![The VocalSpectrum main window](docs/VocalSpectrum.png)
-
-*The window: the piano keyboard and its Hz column at the left, the long-term spectrogram with the
-pitch trace over it in the middle, and the instantaneous spectrum of the frame under the playhead on
-the right. The audio open here is a four-second sweep of sung overtones, so the harmonics are the
-horizontal lines and the pitch changes are the steps they make together.*
-
 VocalSpectrum is an independent project. It is not affiliated with, endorsed by, or derived from
 VoceVista's source code or its binary — the reference for it is VoceVista's behaviour, its
 documented parameter names, and screenshots of its output used for measurement. VoceVista is made by
@@ -43,6 +36,12 @@ Sygyt Software: <https://www.sygyt.com>.
 ---
 
 ## What you see on screen
+
+![The VocalSpectrum main window](docs/VocalSpectrum.png)
+
+*The audio open here is a four-second sweep of sung overtones, so the harmonics are the horizontal
+lines and the pitch changes are the steps they all make together. The white trace over them is the
+tracked fundamental, and the panel on the right is the spectrum of the frame the playhead is on.*
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
