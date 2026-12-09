@@ -297,6 +297,14 @@ cmake --build build --config Release
 
 That gives back `/GL` + `/LTCG` and an executable less than half the size.
 
+The published zip is that folder plus one more file: `release/settings.default.ini`, packed under
+the name `settings.ini` beside the executable. It holds a single line, `language=en`, so that a
+downloaded copy already has a settings file to edit — change it to `language=zh` and restart, and
+that copy is the Chinese build. It is not needed for this to work: a program that finds no
+`settings.ini`, or no `language` line in one, starts in English anyway. The file is read once, at
+start, which is why changing the language needs a restart; and the first time anything is saved from
+the settings page the program rewrites the file with just the values, so the comment lines in it go.
+
 ## Repository layout
 
 ```
@@ -315,6 +323,8 @@ JUCE/                   a JUCE 9 checkout; the build reads CMakeLists.txt, modul
 ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence
 i18n/                   zh.txt, en.txt
 docs/                   the screenshot the two READMEs open with
+release/settings.default.ini
+                        the settings.ini the published zip is packed with
 CMakeLists.txt          the project file
 LICENSE                 the AGPL-3.0 text the application is offered under
 README.md / README_zh.md

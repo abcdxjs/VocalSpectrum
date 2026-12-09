@@ -261,6 +261,12 @@ cmake --build build --config Release
 
 这会带回 `/GL` + `/LTCG`，产物体积不到增量链接版的一半。
 
+发布用的 zip 就是那个目录再加一个文件：`release/settings.default.ini`，打包时以 `settings.ini` 的名字
+放在 exe 旁边。里面只有一行 `language=en`，这样下载下来的副本一开始就有一个可改的设置文件——改成
+`language=zh` 再重启，那份就是中文版。它并不是能不能跑的前提：找不到 `settings.ini`、或者里面没有
+`language` 这一项时，程序本来也是英文启动。这个文件只在启动时读一次，所以改语言必须重启；而一旦从设置
+页保存过任何设置，程序会用纯键值对重写这个文件，里面的说明行就没了。
+
 ## 仓库结构
 
 ```
@@ -278,6 +284,8 @@ JUCE/                   JUCE 9 检出；构建真正读到的是 CMakeLists.txt�
 ThirdParty/MACDll/      Monkey's Audio 解码 DLL 及其 BSD-3 许可证
 i18n/                   zh.txt、en.txt
 docs/                   两份 README 开头用的那张界面截图
+release/settings.default.ini
+                        发布 zip 里那份 settings.ini 的来源
 CMakeLists.txt          工程文件
 LICENSE                 本应用所依据的 AGPL-3.0 许可全文
 README.md / README_zh.md
