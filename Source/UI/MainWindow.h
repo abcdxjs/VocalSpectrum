@@ -181,10 +181,10 @@ public:
     /** Drops one tab. When it was the file on screen, its neighbour takes over, and only the
         last tab closing hands the engine back to idle. */
     void closeFileTab (const juce::File&);
-    /** Closes a document that is a take made out of an opened file: the take goes, and so does that
-        file's tab, which has been standing for the document on screen rather than for the untouched
-        file on disk. */
-    void closeTakeOrigin (const juce::File& origin);
+    /** Closes a document that is a take: the take goes, and so does the tab that has been standing
+        for it -- the file it was made out of, or the file it was saved as. Both of those tabs mean
+        the document on screen rather than the untouched bytes on disk. */
+    void closeTakeTab (const juce::File& file);
     /** Drops the tab of a file whose background decode failed. The engine never took that file,
         so the tab simply goes away and the file really on screen is marked active again. */
     void forgetFileTab (const juce::File&);

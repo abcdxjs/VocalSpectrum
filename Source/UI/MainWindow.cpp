@@ -1042,12 +1042,15 @@ void MainContentComponent::closeFileTab (const juce::File& file)
     if (index < 0)
         return;
 
-    /*  The tab of a file whose audio is on screen as an edited take stands for that document, not
-        for the untouched file on disk, so closing it closes the take as well -- and asks first,
-        because everything the edits did is unsaved. */
-    if (analysisEngine.hasRecordingSession() && analysisEngine.getTakeOriginFile() == file)
+    /*  Two kinds of tab stand for a take rather than for the file on disk: the file the take was
+        made out of, and the file the take was saved as. The engine holds no current file for a
+        take, so the ordinary path below would remove the tab and leave the document -- and its
+        picture -- on screen, which is the opposite of what a close means. Both ask first, because
+        what the microphone or an edit added afterwards may not be written out yet. */
+    if (analysisEngine.hasRecordingSession()
+         && (analysisEngine.getTakeOriginFile() == file || analysisEngine.getRecordingFile() == file))
     {
-        auto proceed = [this, file] { closeTakeOrigin (file); };
+        auto proceed = [this, file] { closeTakeTab (file); };
 
         if (guardUnsavedRecording)
             guardUnsavedRecording (std::move (proceed));
@@ -1073,9 +1076,12 @@ void MainContentComponent::closeFileTab (const juce::File& file)
         showFile (fileTabs[jlimit (0, index, fileTabs.size() - 1)]->getFile());
 }
 
-void MainContentComponent::closeTakeOrigin (const juce::File& origin)
+/*  The tab that stands for a take, whether it carries the file the take was made out of or the
+    file the take was saved as: the document goes with the tab, and whichever tab sat beside the
+    one that just went takes the screen. */
+void MainContentComponent::closeTakeTab (const juce::File& file)
 {
-    const auto index = indexOfTab (origin);
+    const auto index = indexOfTab (file);
 
     analysisEngine.closeRecording();
 
@@ -2288,16 +2294,23 @@ void MainWindow::menuItemSelected (int itemId, int)
             break;
 
         case fileCloseCurrent:
-            /*  A recording has no tab of its own, so this item is the only way to put it away;
-                closing it is the one place the audio can be thrown away without an open replacing
-                it, so it asks first. A take made out of an opened file is closed through that
-                file's tab, which goes with it. */
+            /*  A recording with no tab of its own has only this item to put it away, and closing it
+                is the one place audio can be thrown away without an open replacing it, so it asks
+                first. A take that does have a tab -- the file it was made out of, or the file it
+                was saved as -- goes through that tab instead, so the strip loses the tab along with
+                the document rather than leaving a tab that stands for nothing. */
             if (engine.hasFile())
                 content->closeFileTab (engine.getCurrentFile());
-            else if (engine.hasRecordingSession() && engine.getTakeOriginFile().existsAsFile())
-                content->closeFileTab (engine.getTakeOriginFile());
-            else
-                askAboutUnsavedRecording ([this] { engine.closeRecording(); });
+            else if (engine.hasRecordingSession())
+            {
+                const auto shown = engine.getTakeOriginFile().existsAsFile() ? engine.getTakeOriginFile()
+                                                                            : engine.getRecordingFile();
+
+                if (shown.existsAsFile())
+                    content->closeFileTab (shown);
+                else
+                    askAboutUnsavedRecording ([this] { engine.closeRecording(); });
+            }
             break;
 
         case fileCloseAll:
