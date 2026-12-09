@@ -387,6 +387,9 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
   machine this was measured on, out of roughly 8 s to a usable window). A progress notice covers the
   wait for a file, and the device wait is shown as its own message.
 - High-DPI layout has been measured at 1080p; larger displays are untested.
+- The stereo recording path has not been tested on a device with more than one input channel, so its
+  behaviour there is unconfirmed. Everything it was built and checked against was a one-channel
+  microphone, whose take is written to both channels as the same signal.
 
 ---
 
