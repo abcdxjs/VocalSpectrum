@@ -407,9 +407,10 @@ constexpr UINT32 aacBitrateBytesPerSecond = 16000;   // 128 kbit: far more than 
 
 /*  Windows ships an AAC encoder of its own -- the one ffmpeg's aac_mf reaches for -- and the sink
     writer finds it without being pointed at it, so a recording saves with nothing to install.
-    AAC travels inside an MP4 container, which is why the extension asked for is m4a. */
-juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples,
-                                           double sampleRate, const juce::File& dest)
+    AAC travels inside an MP4 container, which is why the extension asked for is m4a. The encoder is
+    handed interleaved floats, which is also what a 立体声 take has to be turned into on the way. */
+juce::String encodeWithMediaFoundation (const float* const* channelData, int numChannels,
+                                        int numFrames, double sampleRate, const juce::File& dest)
 {
     MediaFoundationScope com;
 
@@ -431,7 +432,7 @@ juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples
 
     output->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio);
     output->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_AAC);
-    output->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, 1);
+    output->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, static_cast<UINT32> (numChannels));
     output->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, static_cast<UINT32> (sampleRate));
     /*  0x29, which is what the encoder's own registered output types carry -- asked for through
         GetOutputAvailableType. The 0x28 that circulates in samples is refused outright: the sink
@@ -447,16 +448,19 @@ juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples
     if (const auto hr = sink->AddStream (output, &streamIndex); FAILED (hr))
         return "这个系统上没有可用的 AAC 编码器（"_u8 + hresultText (hr) + "）。"_u8;
 
+    const auto blockBytes = static_cast<UINT32> (sizeof (float) * numChannels);
+
     input->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio);
     input->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_Float);
-    input->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, 1);
+    input->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, static_cast<UINT32> (numChannels));
     input->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, static_cast<UINT32> (sampleRate));
     input->SetUINT32 (MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
-    input->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, sizeof (float));
-    input->SetUINT32 (MF_MT_SAMPLE_SIZE, sizeof (float));
+    input->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, blockBytes);
+    input->SetUINT32 (MF_MT_SAMPLE_SIZE, blockBytes);
     input->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-                      static_cast<UINT32> (sampleRate * sizeof (float)));
+                      static_cast<UINT32> (sampleRate) * blockBytes);
     input->SetUINT32 (MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    input->SetUINT32 (MF_MT_AUDIO_CHANNEL_MASK, numChannels == 2 ? 0x3u : 0x4u);
 
     if (const auto hr = sink->SetInputMediaType (streamIndex, input, nullptr); FAILED (hr))
         return "AAC 编码器不肯收这份音频（"_u8 + hresultText (hr) + "）。"_u8;
@@ -466,12 +470,18 @@ juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples
 
     constexpr int blockSamples = 4096;
     LONGLONG sampleTime = 0;
+    std::vector<float> interleaved (static_cast<size_t> (blockSamples) * static_cast<size_t> (numChannels));
 
-    for (int offset = 0; offset < numSamples; offset += blockSamples)
+    for (int offset = 0; offset < numFrames; offset += blockSamples)
     {
-        const auto n = jmin (blockSamples, numSamples - offset);
-        const auto bytes = static_cast<ULONG> (sizeof (float) * static_cast<size_t> (n));
+        const auto n = jmin (blockSamples, numFrames - offset);
+        const auto bytes = static_cast<ULONG> (blockBytes * static_cast<UINT32> (n));
         const auto duration = static_cast<LONGLONG> (10000000.0 * n / sampleRate);   // 100 ns units
+
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < numChannels; ++c)
+                interleaved[static_cast<size_t> (i * numChannels + c)]
+                    = channelData[c][static_cast<size_t> (offset + i)];
 
         ComPtr<IMFMediaBuffer> buffer;
         ComPtr<IMFSample> sample;
@@ -486,7 +496,7 @@ juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples
         if (FAILED (buffer->Lock (&data, &maxSize, &size)))
             return "AAC 编码的缓冲锁不住。"_u8;
 
-        std::memcpy (data, samples + offset, static_cast<size_t> (bytes));
+        std::memcpy (data, interleaved.data(), static_cast<size_t> (bytes));
         buffer->Unlock();
 
         if (FAILED (buffer->SetCurrentLength (bytes))
@@ -505,17 +515,18 @@ juce::String encodeMonoWithMediaFoundation (const float* samples, int numSamples
     return {};
 }
 #else
-juce::String encodeMonoWithMediaFoundation (const float*, int, double, const juce::File&)
+juce::String encodeWithMediaFoundation (const float* const*, int, int, double, const juce::File&)
 {
     return "这个平台没有 AAC 编码器。"_u8;
 }
 #endif
 
-/*  What goes to disk is exactly what the microphone gave: one channel at the rate it ran at.
-    The lossless containers get 24 bits, because a recording that has to survive being looked at
+/*  What goes to disk is what the document holds, in as many channels as it was made with. The
+    lossless containers get 24 bits, because a recording that has to survive being looked at
     again on a spectrogram cannot stop at the -96 dB a 16-bit file bottoms out at. */
-juce::String writeMonoRecording (const float* samples, int numSamples, double sampleRate,
-                                 const juce::File& dest, juce::AudioFormatManager& formats)
+juce::String writeRecording (const float* const* channelData, int numChannels, int numFrames,
+                             double sampleRate, const juce::File& dest,
+                             juce::AudioFormatManager& formats)
 {
     const auto extension = dest.getFileExtension().toLowerCase();
 
@@ -523,7 +534,7 @@ juce::String writeMonoRecording (const float* samples, int numSamples, double sa
         return "Windows 的 AAC 编码器只把它写进 MP4 容器，请把扩展名改成 .m4a。"_u8;
 
     if (extension == ".m4a")
-        return encodeMonoWithMediaFoundation (samples, numSamples, sampleRate, dest);
+        return encodeWithMediaFoundation (channelData, numChannels, numFrames, sampleRate, dest);
 
     auto* format = formats.findFormatForFileExtension (extension.substring (1));
 
@@ -554,15 +565,17 @@ juce::String writeMonoRecording (const float* samples, int numSamples, double sa
     if (writer == nullptr)
         return format->getFormatName() + " 写不出这个文件。"_u8;
 
-    juce::AudioBuffer<float> block (1, 4096);
-    const float* channels[] = { block.getReadPointer (0) };
+    juce::AudioBuffer<float> block (numChannels, 4096);
 
-    for (int offset = 0; offset < numSamples; offset += block.getNumSamples())
+    for (int offset = 0; offset < numFrames; offset += block.getNumSamples())
     {
-        const auto n = jmin (block.getNumSamples(), numSamples - offset);
-        std::memcpy (block.getWritePointer (0), samples + offset, sizeof (float) * static_cast<size_t> (n));
+        const auto n = jmin (block.getNumSamples(), numFrames - offset);
 
-        if (! writer->writeFromFloatArrays (channels, 1, n))
+        for (int c = 0; c < numChannels; ++c)
+            std::memcpy (block.getWritePointer (c), channelData[c] + offset,
+                         sizeof (float) * static_cast<size_t> (n));
+
+        if (! writer->writeFromFloatArrays (block.getArrayOfReadPointers(), numChannels, n))
             return "写到一半失败了：\n"_u8 + dest.getFullPathName();
     }
 
@@ -643,8 +656,10 @@ juce::String writeMonoCopy (const juce::File& source, const juce::File& dest,
                      sizeof (float) * static_cast<size_t> (n));
     }
 
-    return writeMonoRecording (samples.data(), static_cast<int> (total), reader->sampleRate,
-                               dest, formats);
+    const float* oneChannel[] = { samples.data() };
+
+    return writeRecording (oneChannel, 1, static_cast<int> (total), reader->sampleRate,
+                           dest, formats);
 }
 } // namespace
 
@@ -750,8 +765,11 @@ AnalysisEngine::AnalysisEngine()
     readAhead.startThread (juce::Thread::Priority::normal);
 
     liveFifo.reset (1 << 16);
+    liveFifoRight.reset (1 << 16);
     popBuffer.resize (8192);
+    popBufferRight.resize (8192);
     mixScratch.resize (4096);
+    rightScratch.resize (4096);
 
     configureProcessors();
 
@@ -1223,13 +1241,16 @@ void AnalysisEngine::processLiveSamples()
     if (! liveActive.load())
     {
         liveFifo.reset (1 << 16);
+        liveFifoRight.reset (1 << 16);
         return;
     }
 
     if (captureResetPending.exchange (false))
     {
         captureResampler.reset();
+        captureResamplerRight.reset();
         captureCarry.clear();
+        captureCarryRight.clear();
     }
 
     auto hop = effectiveAnalyzer().getSpectrogramHop();
@@ -1238,11 +1259,21 @@ void AnalysisEngine::processLiveSamples()
     auto added = liveAppendedSamples.load();
 
     const auto ratio = jmax (1.0, deviceSampleRate.load()) / jmax (1.0, liveRecordingRate.load());
+    const auto storingRight = takeChannels.load() == 2;
 
     while ((got = liveFifo.pop (popBuffer.data(), static_cast<int> (popBuffer.size()))) > 0)
     {
         const float* samples = popBuffer.data();
         auto count = got;
+
+        /*  The second channel is asked for exactly what the first one gave up: both are pushed the
+            same number of frames every block, so asking for anything else would leave the two
+            buffers a block apart and the saved file would have its channels out of step. */
+        const auto gotRight = storingRight
+            ? liveFifoRight.pop (popBufferRight.data(), got) : 0;
+
+        const float* samplesRight = popBufferRight.data();
+        auto countRight = gotRight;
 
         if (std::abs (ratio - 1.0) > 1.0e-9)
         {
@@ -1250,6 +1281,13 @@ void AnalysisEngine::processLiveSamples()
                 at 录音采样率: in shared mode WASAPI advertises only its own mix format, and the
                 device manager snaps a request for anything else to that list before it opens. */
             captureCarry.insert (captureCarry.end(), popBuffer.data(), popBuffer.data() + got);
+
+            /*  Both carries are filled before the block is given up on: a block too short to make
+                a single output frame is kept for the next round, and if only the first channel
+                were kept the two would come out of the conversion a frame apart forever. */
+            if (storingRight)
+                captureCarryRight.insert (captureCarryRight.end(), popBufferRight.data(),
+                                          popBufferRight.data() + gotRight);
 
             const auto produced = static_cast<int> (static_cast<double> (captureCarry.size()) / ratio);
 
@@ -1263,6 +1301,20 @@ void AnalysisEngine::processLiveSamples()
 
             samples = captureOut.data();
             count = produced;
+
+            if (storingRight)
+            {
+                /*  The same length for the same reason: the two carries are handed the same
+                    samples, so the same number of frames comes out of each. */
+                captureOutRight.resize (static_cast<size_t> (produced));
+                const auto usedRight = captureResamplerRight.process (ratio, captureCarryRight.data(),
+                                                                      captureOutRight.data(), produced);
+                captureCarryRight.erase (captureCarryRight.begin(),
+                                         captureCarryRight.begin() + usedRight);
+
+                samplesRight = captureOutRight.data();
+                countRight = produced;
+            }
         }
 
         appendHistory (samples, count);
@@ -1276,6 +1328,14 @@ void AnalysisEngine::processLiveSamples()
             const juce::ScopedLock sl (recordingLock);
             auto keep = std::min (cap - added, static_cast<size_t> (count));
             liveRecording.insert (liveRecording.end(), samples, samples + keep);
+
+            if (storingRight)
+            {
+                const auto keepRight = std::min (keep, static_cast<size_t> (countRight));
+                liveRecordingRight.insert (liveRecordingRight.end(), samplesRight,
+                                           samplesRight + keepRight);
+            }
+
             added += keep;
         }
 
@@ -1699,6 +1759,7 @@ void AnalysisEngine::openWithReader (const juce::File& requested, const juce::Fi
     {
         const juce::ScopedLock sl (recordingLock);
         liveRecording.clear();
+        liveRecordingRight.clear();
     }
 
     liveAppendedSamples.store (0);   // nothing the microphone added is left for the ceiling to count
@@ -1958,17 +2019,20 @@ double AnalysisEngine::rememberedCursorFor (const juce::File& file) const
 
 /*  A stopped take is a document like any other -- it has columns, a duration and a playhead -- but
     it has no file behind it, so the transport has to be handed the samples themselves. They are
-    stored mono at the rate the capture ran at, so the copy is widened to the two channels every
-    other source has and the transport is told the source rate, which is what keeps a 48 kHz take
-    at the right pitch on a 44.1 kHz stream. */
+    stored at the rate the capture ran at, in as many channels as the take was made with, and the
+    buffer is always the two channels every other source has: a 单声道 take therefore puts its one
+    channel in both halves, which is what it did before there was a choice. The transport is told
+    the source rate, which is what keeps a 48 kHz take at the right pitch on a 44.1 kHz stream. */
 void AnalysisEngine::attachRecordingSource()
 {
-    std::vector<float> samples;
+    std::vector<float> samples, right;
     auto rate = liveRecordingRate.load();
+    const auto channels = takeChannels.load();
 
     {
         const juce::ScopedLock sl (recordingLock);
         samples = liveRecording;
+        right = liveRecordingRight;
     }
 
     detachRecordingSource();
@@ -1978,9 +2042,11 @@ void AnalysisEngine::attachRecordingSource()
 
     recordingBuffer.setSize (2, static_cast<int> (samples.size()), false, false, false);
 
-    for (auto channel = 0; channel < 2; ++channel)
-        memcpy (recordingBuffer.getWritePointer (channel), samples.data(),
-                samples.size() * sizeof (float));
+    memcpy (recordingBuffer.getWritePointer (0), samples.data(),
+            samples.size() * sizeof (float));
+    memcpy (recordingBuffer.getWritePointer (1),
+            channels == 2 && right.size() == samples.size() ? right.data() : samples.data(),
+            samples.size() * sizeof (float));
 
     recordingSource = std::make_unique<juce::MemoryAudioSource> (recordingBuffer, false, false);
     transport.setSource (recordingSource.get(), 0, nullptr, rate, 2);
@@ -2192,6 +2258,16 @@ void AnalysisEngine::startLive()
     if (fileLoaded.load() && ! convertFileToRecordingSession())
         return;
 
+    /*  A take that has never been written on takes the layout the toolbar asks for here -- the last
+        moment it can, and the same moment 录音采样率 is taken. A take that already has microphone
+        audio keeps what it was made with: changing the number of stored channels under it would
+        leave half of the take describing nothing, or nothing describing the second half. */
+    if (! takeLayoutLatched.load())
+    {
+        takeChannels.store (requestedTakeChannels.load());
+        takeLayoutLatched.store (true);
+    }
+
     /*  The live clock takes cursorSeconds and fileDuration over from here on, so the file's own
         position has to be kept aside for stopLive to put back. */
     fileCursorBeforeLive = cursorSeconds.load();
@@ -2216,6 +2292,7 @@ void AnalysisEngine::startLive()
         startSample = juce::jlimit (static_cast<int64> (0), stored,
                                     static_cast<int64> (cursorSeconds.load() * jmax (1.0, rate)));
         liveRecording.resize (static_cast<size_t> (startSample));
+        liveRecordingRight.resize (static_cast<size_t> (startSample));
     }
 
     liveRecordingRate.store (rate);
@@ -2245,6 +2322,7 @@ void AnalysisEngine::startLive()
     }
 
     liveFifo.reset (1 << 16);
+    liveFifoRight.reset (1 << 16);
     spectrumAverager.reset();
     liveActive.store (true);
     mode.store (Mode::live);
@@ -2366,11 +2444,22 @@ bool AnalysisEngine::convertFileToRecordingSession()
 
     const auto rate = reader->sampleRate > 0.0 ? reader->sampleRate : appSettings.analyzer.sampleRate;
     const auto total = reader->lengthInSamples;
+    const auto wantedChannels = requestedTakeChannels.load();
 
-    /*  Left channel only, because that is the channel the analysis reads and the one every writer
-        here produces. Read in blocks so a long file costs one block of scratch rather than a second
-        copy of itself. */
+    /*  Left channel first, because that is the channel the analysis reads and the one every picture
+        here is cut from. The second is kept only for a 立体声 take, and only when the file actually
+        has a second channel -- a mono file becomes the two identical channels VoceVista's own
+        stereo files are, rather than a channel of silence nobody asked for. Read in blocks so a
+        long file costs one block of scratch rather than a second copy of itself. */
+    const auto fileChannels = jmin (2, static_cast<int> (reader->numChannels));
+    const auto keepingRight = wantedChannels == 2;
+
     std::vector<float> samples (static_cast<size_t> (total));
+    std::vector<float> rightSamples;
+
+    if (keepingRight)
+        rightSamples.resize (static_cast<size_t> (total));
+
     juce::AudioBuffer<float> block (2, 8192);
     int64 done = 0;
 
@@ -2383,6 +2472,12 @@ bool AnalysisEngine::convertFileToRecordingSession()
 
         std::copy (block.getReadPointer (0), block.getReadPointer (0) + chunk,
                    samples.begin() + static_cast<std::ptrdiff_t> (done));
+
+        if (keepingRight)
+            std::copy (block.getReadPointer (fileChannels > 1 ? 1 : 0),
+                       block.getReadPointer (fileChannels > 1 ? 1 : 0) + chunk,
+                       rightSamples.begin() + static_cast<std::ptrdiff_t> (done));
+
         done += chunk;
     }
 
@@ -2412,7 +2507,11 @@ bool AnalysisEngine::convertFileToRecordingSession()
     {
         const juce::ScopedLock sl (recordingLock);
         liveRecording = std::move (samples);
+        liveRecordingRight = std::move (rightSamples);
     }
+
+    takeChannels.store (wantedChannels);
+    takeLayoutLatched.store (true);
 
     /*  The audio the file brought in was never the microphone's, so the ceiling starts from nothing
         here too. */
@@ -2449,6 +2548,11 @@ bool AnalysisEngine::convertFileToRecordingSession()
 }
 
 //==============================================================================
+void AnalysisEngine::setRequestedTakeChannels (int channels)
+{
+    requestedTakeChannels.store (channels == 2 ? 2 : 1);
+}
+
 void AnalysisEngine::createNewRecording()
 {
     /*  A fresh document starts empty, and empty means there is nothing for stopLive to hand back,
@@ -2464,6 +2568,7 @@ void AnalysisEngine::createNewRecording()
     {
         const juce::ScopedLock sl (recordingLock);
         liveRecording.clear();
+        liveRecordingRight.clear();
     }
 
     liveAppendedSamples.store (0);   // nothing the microphone added is left for the ceiling to count
@@ -2473,6 +2578,9 @@ void AnalysisEngine::createNewRecording()
 
     lastVoicedSample.store (-1);
     liveRecordingRate.store (takeRate());
+    /*  Nothing has been recorded onto this take yet, so the 立体声 / 单声道 choice is still open:
+        it is taken the first time the microphone writes, below. */
+    takeLayoutLatched.store (false);
     cursorSeconds.store (0.0);
     fileDuration.store (0.0);
     mode.store (Mode::idle);
@@ -2575,7 +2683,11 @@ juce::File AnalysisEngine::copyRegionToNewFile (juce::String& error)
     for (int n = 2; dest.exists(); ++n)
         dest = folder.getChildFile (stem + " (" + juce::String (n) + ").wav");
 
-    if (auto writeError = writeMonoRecording (samples.data(), count, rate, dest, formatManager);
+    /*  A copied region is one channel: it was read from the channel the picture is cut from, and
+        the new file is a slice of that, not a remix of the document it came out of. */
+    const float* oneChannel[] = { samples.data() };
+
+    if (auto writeError = writeRecording (oneChannel, 1, count, rate, dest, formatManager);
         ! writeError.isEmpty())
     {
         error = writeError;
@@ -2833,6 +2945,15 @@ juce::String AnalysisEngine::pasteAtCursor()
 
         liveRecording.insert (liveRecording.begin() + static_cast<std::ptrdiff_t> (at),
                               clipboardSamples.begin(), clipboardSamples.end());
+
+        /*  The clipboard holds one channel -- 复制 reads the first channel, which is the one the
+            picture is cut from -- so a 立体声 take gets the same audio in both halves. The
+            alternative, leaving the second channel alone, would put the two out of step by the
+            length of the paste, and a file whose channels are different lengths is not a file. */
+        if (takeChannels.load() == 2)
+            liveRecordingRight.insert (liveRecordingRight.begin() + static_cast<std::ptrdiff_t> (at),
+                                       clipboardSamples.begin(), clipboardSamples.end());
+
         cursorSeconds.store (static_cast<double> (at) / jmax (1.0, rate));
     }
 
@@ -2862,8 +2983,17 @@ juce::String AnalysisEngine::deleteSelection()
                                           static_cast<int64> (getMarkerEnd() * rate));
 
         if (last > first)
-            liveRecording.erase (liveRecording.begin() + static_cast<std::ptrdiff_t> (first),
-                                 liveRecording.begin() + static_cast<std::ptrdiff_t> (last));
+        {
+            /*  A cut in time is the same cut in every channel of the take. */
+            const auto from = static_cast<std::ptrdiff_t> (first);
+            const auto to   = static_cast<std::ptrdiff_t> (last);
+
+            liveRecording.erase (liveRecording.begin() + from, liveRecording.begin() + to);
+
+            if (takeChannels.load() == 2)
+                liveRecordingRight.erase (liveRecordingRight.begin() + from,
+                                          liveRecordingRight.begin() + to);
+        }
 
         cursorSeconds.store (static_cast<double> (first) / jmax (1.0, rate));
     }
@@ -2883,6 +3013,7 @@ juce::String AnalysisEngine::deleteAllAudio()
     {
         const juce::ScopedLock sl (recordingLock);
         liveRecording.clear();
+        liveRecordingRight.clear();
     }
 
     cursorSeconds.store (0.0);
@@ -2914,6 +3045,13 @@ juce::String AnalysisEngine::cropToSelection()
         std::vector<float> kept (liveRecording.begin() + static_cast<std::ptrdiff_t> (first),
                                  liveRecording.begin() + static_cast<std::ptrdiff_t> (last));
         liveRecording.swap (kept);
+
+        if (takeChannels.load() == 2)
+        {
+            std::vector<float> keptRight (liveRecordingRight.begin() + static_cast<std::ptrdiff_t> (first),
+                                          liveRecordingRight.begin() + static_cast<std::ptrdiff_t> (last));
+            liveRecordingRight.swap (keptRight);
+        }
     }
 
     cursorSeconds.store (0.0);
@@ -2958,6 +3096,7 @@ void AnalysisEngine::closeRecording()
     {
         const juce::ScopedLock sl (recordingLock);
         liveRecording.clear();
+        liveRecordingRight.clear();
     }
 
     liveAppendedSamples.store (0);   // nothing the microphone added is left for the ceiling to count
@@ -2974,8 +3113,9 @@ void AnalysisEngine::closeRecording()
 
 juce::String AnalysisEngine::saveRecordingTo (const juce::File& dest)
 {
-    std::vector<float> snapshot;
+    std::vector<float> snapshot, right;
     auto rate = liveRecordingRate.load();
+    const auto channels = takeChannels.load();
 
     {
         const juce::ScopedLock sl (recordingLock);
@@ -2986,14 +3126,22 @@ juce::String AnalysisEngine::saveRecordingTo (const juce::File& dest)
         /*  A recording that is still running keeps growing behind this lock, so the file gets the
             copy of what the microphone had handed over up to the moment save was asked for. */
         snapshot = liveRecording;
+        right = liveRecordingRight;
     }
 
     if (! (rate > 0.0))
         rate = deviceSampleRate.load();
 
+    /*  The second channel only goes into the file if it is the length it should be; a take that
+        somehow lost its other half is written as that one channel twice rather than as a file whose
+        two channels end at different times. */
+    const float* channelData[] = { snapshot.data(),
+                                   channels == 2 && right.size() == snapshot.size()
+                                       ? right.data() : snapshot.data() };
+
     juce::MouseCursor::showWaitCursor();
-    auto error = writeMonoRecording (snapshot.data(), static_cast<int> (snapshot.size()), rate,
-                                    dest, formatManager);
+    auto error = writeRecording (channelData, channels == 2 ? 2 : 1,
+                                 static_cast<int> (snapshot.size()), rate, dest, formatManager);
     juce::MouseCursor::hideWaitCursor();
 
     if (error.isEmpty())
@@ -3532,27 +3680,42 @@ void AnalysisEngine::audioDeviceIOCallbackWithContext (const float* const* input
     if (liveActive.load() && numInputChannels > 0)
     {
         auto gain = static_cast<float> (appSettings.micGain);
-        auto invGain = 1.0f / static_cast<float> (numInputChannels);
+        auto stereo = takeChannels.load() == 2;
+
+        /*  The first input is what everything else is cut from -- the picture, the pitch, the meter
+            -- so it is no longer the average of whatever channels the device opened with. That
+            averaging was invisible on a one-channel microphone and wrong on a two-channel one: it
+            folded the other input into the analysis, and it did not match what an opened stereo
+            file gives, which is read from its first channel. The second stored channel is the
+            device's own second input, or the first one again when there is nothing else to put
+            there -- which is what VoceVista's own stereo recordings are. */
+        const auto* left = inputChannelData[0];
+        const auto* right = stereo && numInputChannels > 1 ? inputChannelData[1] : nullptr;
         double energy = 0.0;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            float mono = 0.0f;
+            const float mono = (left != nullptr ? left[i] : 0.0f) * gain;
+            const float other = (right != nullptr ? right[i] : (left != nullptr ? left[i] : 0.0f)) * gain;
 
-            for (int c = 0; c < numInputChannels; ++c)
-                if (inputChannelData[c] != nullptr)
-                    mono += inputChannelData[c][i];
-
-            mono *= invGain * gain;
             mixScratch[static_cast<size_t> (i)] = mono;
+            rightScratch[static_cast<size_t> (i)] = other;
             energy += static_cast<double> (mono) * static_cast<double> (mono);
 
             if (monitoring)
-                for (int c = 0; c < numOutputChannels; ++c)
-                    output.addSample (c, i, mono);
+            {
+                output.addSample (0, i, mono);
+
+                if (numOutputChannels > 1)
+                    output.addSample (1, i, other);
+            }
         }
 
         liveFifo.push (mixScratch.data(), numSamples);
+
+        if (stereo)
+            liveFifoRight.push (rightScratch.data(), numSamples);
+
         levelDb.store (20.0 * std::log10 (jmax (1.0e-9, std::sqrt (energy / numSamples))));
     }
     else

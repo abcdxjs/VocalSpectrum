@@ -622,6 +622,11 @@ MainContentComponent::MainContentComponent (AnalysisEngine& e)
     colourMapBox.setSelectedId (getSetting ("display.colourMap", "1").getIntValue(), juce::dontSendNotification);
     viewModeBox.setSelectedId (getSetting ("display.viewMode", "1").getIntValue(), juce::dontSendNotification);
 
+    /*  Handed to the engine with the box rather than read from it later: the engine is what decides
+        how many channels a take is written with, so a save before the box is ever touched has to
+        agree with what the toolbar is showing. */
+    analysisEngine.setRequestedTakeChannels (viewModeBox.getSelectedId() == 1 ? 2 : 1);
+
     applyColourMapChoice (colourMapBox.getSelectedId());
 
     /*  The settings loaded from settings.ini are handed to the engine here, once, so the first
@@ -1474,9 +1479,14 @@ void MainContentComponent::comboBoxChanged (juce::ComboBox* box)
     }
     else if (box == &viewModeBox)
     {
-        /*  Kept for the day the box does something: stereo versus mono playback is not wired to
-            anything yet -- the box is VoceVista's, and remembering its setting is the whole of
-            what it can do today. */
+        /*  VoceVista's box, and it now does what it says: it decides how many channels the next
+            take is captured and saved with. A device with only one input has that one channel
+            written twice, which is what VoceVista's own stereo files are -- measured on
+            F#4 ta.flac, its two channels differ by at most 1.5e-4, the rounding of the copy.
+            What is drawn does not change: the picture, the pitch and the meter have always been
+            cut from the first channel. A take already in memory keeps the layout it was made
+            with, the way it keeps the rate it was made at. */
+        analysisEngine.setRequestedTakeChannels (box->getSelectedId() == 1 ? 2 : 1);
         setSetting ("display.viewMode", juce::String (box->getSelectedId()));
     }
     else if (box == &profileBox)

@@ -90,6 +90,11 @@ tracked fundamental, and the panel on the right is the spectrum of the frame the
   take as well as of a file.
 - Record from the microphone into a new document, keep recording onto an existing take, and save as
   WAV, FLAC or AAC.
+- The **stereo / mono** box decides how many channels the *next* take is captured and saved with. A
+  device with a real second input keeps it; a one-channel microphone has that one channel written
+  twice, which is what VoceVista's own stereo files are. What is drawn never changes: the picture,
+  the pitch and the meter are cut from the first channel — the same channel an opened file is read
+  from. A take already in memory keeps the layout it was made with, the way it keeps the rate.
 - Up to three band-pass filters over the *playback* only, dragged out on the spectrogram itself, each
   individually switchable from the Filters menu. Butterworth responses (two Q values per band).
 - Region markers: set a start and an end at the playhead, copy the marked region out to a new audio
@@ -372,8 +377,6 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
 
 ## Known limitations
 
-- The **stereo / mono** box in the toolbar is remembered but is not wired to anything yet; capture is
-  mixed down to mono either way, and opening a file is unaffected by it.
 - The **total dB span** of the colour scale (the settings page's **Level Range** row and the toolbar's
   contrast slider, which are the same number) is not written to `settings.ini`, so it returns to its
   default at the next start.

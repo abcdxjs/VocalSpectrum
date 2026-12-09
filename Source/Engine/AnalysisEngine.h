@@ -243,6 +243,12 @@ public:
     bool hasUnsavedRecording() const;
     /** The file a saved recording was written to, empty while the capture is still nameless. */
     const juce::File& getRecordingFile() const   { return recordingFile; }
+    /** 立体声 / 单声道: how many channels the next take is captured, kept and saved with. What is
+        asked here reaches a document only when that document is made -- a take already in memory
+        keeps the layout it was made with, exactly as it keeps the rate it was made at. */
+    void setRequestedTakeChannels (int channels);
+    /** The layout the take on screen actually has: 1 or 2. */
+    int getTakeChannels() const    { return takeChannels.load(); }
     /** The opened file this take was made out of, empty for a recording that was never a file.
         粘贴 and 在文件上录音 both write on a document the user opened, and the strip needs to know
         that so it keeps showing that file rather than adding a second, nameless tab beside it. */
@@ -444,6 +450,23 @@ private:
         pane still has an audio source to read. A stopped capture otherwise leaves the pane on
         whatever the peak hold had already drained to, which reads as the recording vanishing. */
     std::vector<float> liveRecording;
+    /** The take's second channel when it has one, frame-for-frame the length of liveRecording.
+        Nothing that is drawn reads it: the picture, the pitch trace and the level are all cut from
+        the first channel. It exists so that a 立体声 take can be saved and played back as the two
+        channels VoceVista's own stereo files are, and so that a device with a real second input is
+        not thrown away. */
+    std::vector<float> liveRecordingRight;
+    /** How many channels the take on screen was made with. Latched when the take is made, by
+        新建录音文件 or by turning an opened file into one -- see setRequestedTakeChannels(). */
+    std::atomic<int> takeChannels { 1 };
+    std::atomic<int> requestedTakeChannels { 1 };
+    /** Whether the take on screen already has its layout. A take made from nothing keeps the chance
+        to change until the microphone first writes on it; a take made from a file is decided the
+        moment it becomes one. */
+    std::atomic<bool> takeLayoutLatched { false };
+    /** The second input's samples, on its way from the callback to the storage. The analysis never
+        sees this one. */
+    SampleFifo liveFifoRight;
     std::atomic<double> liveRecordingRate { 0.0 };
     std::atomic<bool> recordingLoaded { false };
     /** End sample of the last live frame that carried phonation: a stopped recording opens there
@@ -478,6 +501,12 @@ private:
         like the samples it feeds and the carry it has not used yet. */
     juce::WindowedSincInterpolator captureResampler;
     std::vector<float> captureCarry, captureOut;
+    /** The second channel's own copy of the same conversion. It has to be a separate interpolator
+        and a separate carry: the state is per stream, and sharing one across two channels is what
+        made the playback filters skip once per block back in November. Both streams are handed the
+        same counts, so the two produce the same number of frames and stay aligned. */
+    juce::WindowedSincInterpolator captureResamplerRight;
+    std::vector<float> captureCarryRight, captureOutRight;
     /** Asks the analysis thread to start the conversion over, because the device changed rate or a
         new capture began. Set from the message and device threads, so it is a flag rather than a
         call. */
@@ -486,6 +515,7 @@ private:
     std::vector<float> columnRows;
     std::vector<float> pitchFrame;
     std::vector<float> popBuffer;
+    std::vector<float> popBufferRight;
 
     mutable juce::CriticalSection dataLock;
     mutable juce::CriticalSection frameLock;
@@ -511,6 +541,9 @@ private:
     double fileSampleRate = 44100.0;
 
     std::vector<float> mixScratch;
+    /** The second input's block on its way into liveFifoRight, and the level the meter reads --
+        the first channel's, because that is the one the picture is cut from. */
+    std::vector<float> rightScratch;
 
     /*  带通滤波. The edges live in atomics because the message thread writes them while the pointer
         is dragged and the audio callback reads them every block; the biquads and the two buffers
