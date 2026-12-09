@@ -7,7 +7,7 @@ namespace vs
 
 namespace
 {
-juce::String runningLanguage = "zh";
+juce::String runningLanguage = "en";
 
 /*  Two places a mapping file is looked for. The folder the build was configured from comes first
     so that editing a mapping file takes effect on the next start, with no rebuild in between;
@@ -33,8 +33,14 @@ juce::File mappingFile (const juce::String& language)
 
 void applyLanguage()
 {
-    auto wanted = getSetting ("language", "zh");
+    /*  English on a machine that has never said otherwise: the program is published, and the
+        settings page's language row is where a user chooses Chinese, not settings.ini. An install
+        that has been used before carries its own value and is untouched by this default. */
+    auto wanted = getSetting ("language", "en");
 
+    /*  Chinese as the last resort rather than English, because the source text of every string is
+        Chinese: with no mapping file to load the interface is Chinese whatever this says, so the
+        name of the running language should at least match what is on the screen. */
     if (! mappingFile (wanted).existsAsFile())
         wanted = "zh";
 

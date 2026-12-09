@@ -200,7 +200,7 @@ VocalSpectrum 是独立项目，与 VoceVista 无隶属、无授权、也不来�
 "勉强能用"，而是由设置页同一套范围检查直接退回默认。
 
 ```
-language=zh
+language=en
 lastOpenFolder=…
 recentFiles=路径|路径|…                   （最多 20 条，新的在前）
 session.openFiles=…  session.openCursors=…  session.activeFile=…
@@ -224,6 +224,10 @@ export.scopeWholeWindow=0|1  export.views=1,2,3  export.revealFolder=0|1
 
 只改文字不需要重新编译——文件是启动时读的。改**语言**需要重启，因为映射表在第一个窗口建立之前就装好
 了；设置页在语言那一行下面写明了这件事。
+
+第一次启动（settings.ini 里还没有 language 这一项，刚解压下来的那份就是）是**英文**界面。要中文在设置
+页的语言那一行选，选了就会记住；"全部设为默认"刻意不动语言——它只在下次启动生效，还原它等于为了撤销一
+个数字而换掉下一次运行的整个界面。
 
 ## 从源码构建
 

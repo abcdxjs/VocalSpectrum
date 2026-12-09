@@ -217,8 +217,12 @@ const char* languageFromId (int id)  { return id == 2 ? "en" : "zh"; }
 int recordingRateId (double rate)       { return std::abs (rate - 48000.0) < 0.5 ? 2 : 1; }
 double recordingRateFromId (int id)     { return id == 2 ? 48000.0 : 44100.0; }
 
-/** What 全部设为默认 restores the language to, and what an install with no settings.ini reads. */
-constexpr const char* defaultLanguage = "zh";
+/*  What an install whose settings.ini has never named a language starts on, and what the language
+    row therefore shows before anything has been chosen. 全部设为默认 deliberately leaves the language
+    out of its reach -- it is read at the next start only, so restoring it would swap the whole
+    interface of the next run to undo one number -- which is why this names the start rather than a
+    reset. */
+constexpr const char* defaultLanguage = "en";
 
 /** GroupComponent only draws an outline and a title and hands back no content area, so the inset
     here is the title's own band plus the stroke's indent. */

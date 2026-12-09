@@ -230,7 +230,7 @@ its built-in default. A value that does not parse is rejected by the same range 
 page uses, rather than being clamped into a half-working setting.
 
 ```
-language=zh
+language=en
 lastOpenFolder=…
 recentFiles=path|path|…                 (up to 20, newest first)
 session.openFiles=…  session.openCursors=…  session.activeFile=…
@@ -256,6 +256,11 @@ reads as UTF-8 and looks the text up in the active mapping.
 Editing the wording needs no rebuild — the files are read at start. Changing the *language* needs a
 restart, because the mapping is installed before the first window exists; the settings page says so
 under its own language row.
+
+A first start — one whose `settings.ini` has no `language` entry yet, which is what a freshly
+unzipped copy has — is English. Chinese is chosen on the settings page's language row, and it is
+remembered from then on; 全部设为默认 deliberately leaves the language alone, because restoring it
+would swap the interface of the *next* run in order to undo one number.
 
 ## Building from source
 
