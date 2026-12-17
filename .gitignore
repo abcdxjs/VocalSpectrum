@@ -13,6 +13,13 @@ CMakeSettings.json
 # The settings file if anything ever writes one into the source tree instead of the build folder.
 settings.ini
 
+# The Android toolchain packages, downloaded to sit beside the sources. About a gigabyte of zips, and
+# machine-installed SDK content -- nobody else's clone wants either. Both spellings are listed so the
+# folder can be renamed to the correct one without a moment where git would start tracking it.
+/Andriod/
+/Android/
+build-android/
+
 # Working material kept on disk for comparison with VoceVista. None of it is needed to build or run
 # the program: backup/ is dated snapshots of files under experiment, test/ is 94 MB of sample audio
 # used for measurement, the two screenshot folders and 建议.docx are reference notes.
