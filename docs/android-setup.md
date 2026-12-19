@@ -24,12 +24,12 @@ D:\Program Files\Andriod\
     licenses\                    android-sdk-license / android-sdk-preview-license（已接受）
 ```
 
-构建前要设的环境变量（没有写进系统，命令行里给即可；或自己写进用户变量）：
+构建前要设的环境变量（2026-12-20 已写入**系统环境变量**，机器级；`Path` 里这三项排在最前，排在旧 JRE 8 前面）：
 
 ```
 ANDROID_HOME=D:\Program Files\Andriod\sdk
 JAVA_HOME=D:\Program Files\Andriod\jdk-17.0.21.1+2
-PATH 追加 %JAVA_HOME%\bin 和 %ANDROID_HOME%\platform-tools
+PATH 前置 %JAVA_HOME%\bin、%ANDROID_HOME%\platform-tools、%ANDROID_HOME%\cmdline-tools\latest\bin
 ```
 
 注意两点：
