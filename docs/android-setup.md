@@ -29,8 +29,21 @@ D:\Program Files\Andriod\
 ```
 ANDROID_HOME=D:\Program Files\Andriod\sdk
 JAVA_HOME=D:\Program Files\Andriod\jdk-17.0.21.1+2
+GRADLE_USER_HOME=D:\Program Files\Andriod\gradle-home
 PATH 前置 %JAVA_HOME%\bin、%ANDROID_HOME%\platform-tools、%ANDROID_HOME%\cmdline-tools\latest\bin
 ```
+
+Gradle 9.5.1 的发行包（`all`，240 MB，SHA-256 `c72fb999…`）放在 `D:\gradle-dist\gradle-9.5.1-all.zip`。
+`GRADLE_USER_HOME` 指向 `D:\Program Files\Andriod\gradle-home`，是因为 `C:` 只剩 6 GB 多；第一次
+`assembleDebug` 后那里约 1.1 GB（Gradle 解压 + AGP 依赖缓存）。工程里 wrapper 的 `distributionUrl`
+可以直接指 `file\:///D:/gradle-dist/gradle-9.5.1-all.zip`，免得再下 240 MB。
+
+**整包 APK 构建已实测通过**（2026-12-20，临时工程 `%TEMP%\android_gradle_test`）：AGP 8.13.2、
+compileSdk 35、ndk 28.1.13356709、cmake 3.22.1、arm64-v8a、c++_static，一个 Java Activity 加
+一个 JNI 原生库（`System.loadLibrary("smoke_jni")` + `nativeHello()`）。`gradlew assembleDebug`
+1 分 31 秒 BUILD SUCCESSFUL，产物 `app-debug.apk`（26.7 KB），里面 `lib/arm64-v8a/libsmoke_jni.so`
+是 ELF64/AArch64 DYN 并导出 `Java_com_example_smoke_MainActivity_nativeHello`。下载只走了直连
+（google()、mavenCentral() 都通，没有用代理）。
 
 注意两点：
 
