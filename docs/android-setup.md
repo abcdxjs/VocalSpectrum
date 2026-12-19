@@ -3,7 +3,42 @@
 这份是**给人看的准备清单**——已经下载了什么、还差什么、装的时候按什么顺序。
 给接手写安卓代码的 Agent 看的是另一份：`docs/android-handoff.md`。
 
-日期：2026-12-10。机器：Windows 10 Pro 22H2，`D:` 剩余约 13 GB。
+日期：2026-12-10（2026-12-20 已装好，见下）。机器：Windows 10 Pro 22H2，`D:` 剩余约 12 GB。
+
+---
+
+## 零、本机已装好的位置（2026-12-20）
+
+七个 zip 已全部解压安装到 `D:\Program Files\Andriod\`（目录名仍是手打的 `Andriod`），SDK 布局如下：
+
+```
+D:\Program Files\Andriod\
+  jdk-17.0.21.1+2\               Temurin JDK 17（java -version → 17.0.21.1）
+  sdk\
+    cmdline-tools\latest\        sdkmanager 24.0 / android.exe / avdmanager
+    platform-tools\              adb 37.0.3
+    platforms\android-35\        android.jar
+    build-tools\35.0.0\          aapt2 等
+    ndk\28.1.13356709\           clang 19.0.0（Android r28b）
+    cmake\3.22.1\                cmake 3.22.1
+    licenses\                    android-sdk-license / android-sdk-preview-license（已接受）
+```
+
+构建前要设的环境变量（没有写进系统，命令行里给即可；或自己写进用户变量）：
+
+```
+ANDROID_HOME=D:\Program Files\Andriod\sdk
+JAVA_HOME=D:\Program Files\Andriod\jdk-17.0.21.1+2
+PATH 追加 %JAVA_HOME%\bin 和 %ANDROID_HOME%\platform-tools
+```
+
+注意两点：
+
+- **sdkmanager / android.exe 不要带 `HTTPS_PROXY` 跑**：本会话的代理会让它报 `CONNECT proxy failed: 407`。
+  清掉 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 直连即可（`dl.google.com` 在本机直连能通）。
+- cmdline-tools 24.0 的 `sdkmanager --licenses` 已废弃（提示 "no longer needed"），但 Gradle 仍靠
+  `sdk\licenses\` 里的哈希判断许可已被接受。里面写的是 `License.getLicenseHash()` 对许可正文算的
+  SHA-1（UTF-8），即 `efa68a6b…`（android-sdk-license）和 `e0f3013d…`（android-sdk-preview-license）。
 
 ---
 
