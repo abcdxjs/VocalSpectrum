@@ -26,10 +26,11 @@ private:
         explicit MainWindow (const juce::String& name)
             : juce::DocumentWindow (name, juce::Colours::black, juce::DocumentWindow::closeButton)
         {
-            setUsingNativeTitleBar (false);
+            setUsingNativeTitleBar (true);
             setContentOwned (new vs::MainComponent(), true);
             setResizable (false, false);
             setFullScreen (true);
+            setVisible (true);
         }
 
         void closeButtonPressed() override

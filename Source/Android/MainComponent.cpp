@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+
 #include "../Utf8Literal.h"
 
 namespace vs
@@ -56,6 +57,7 @@ MainComponent::MainComponent() : view (analysisEngine)
     addAndMakeVisible (view);
     addAndMakeVisible (statusLabel);
 
+    setSize (640, 360);
     refreshStatus();
 }
 
@@ -73,6 +75,20 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto bounds = getLocalBounds();
+
+   #if JUCE_ANDROID
+    /*  顶栏和频谱图都让开系统栏/刘海：JUCE 在安卓上强制 edge-to-edge，不自己留边的话状态栏会压在
+        "打开文件"按钮上，横屏时的导航键会盖住图的右边缘。safeAreaInsets 已经是逻辑像素。 */
+    if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        const auto& safe = display->safeAreaInsets;
+        bounds.removeFromTop (safe.getTop());
+        bounds.removeFromLeft (safe.getLeft());
+        bounds.removeFromRight (safe.getRight());
+        bounds.removeFromBottom (safe.getBottom());
+    }
+   #endif
+
     auto top = bounds.removeFromTop (54);
 
     openButton.setBounds (top.removeFromLeft (136).reduced (10, 10));

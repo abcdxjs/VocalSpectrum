@@ -55,6 +55,12 @@ if(ANDROID)
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
             JUCE_DISPLAY_SPLASH_SCREEN=0
+            # JUCE's JuceActivity (the Android entry point in javaopt/app) declares two native
+            # callbacks that only get implementations when this push-notifications pair is defined
+            # -- the Projucer's Android template defines both for every app, push or not. Without
+            # them the activity dies on resume with UnsatisfiedLinkError: appOnResume.
+            JUCE_PUSH_NOTIFICATIONS=1
+            JUCE_PUSH_NOTIFICATIONS_ACTIVITY="com/rmsl/juce/JuceActivity"
             JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:juce_jni,JUCE_PRODUCT_NAME>"
             JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:juce_jni,JUCE_VERSION>")
 
@@ -76,6 +82,7 @@ if(ANDROID)
             juce::juce_audio_formats
             juce::juce_dsp
             juce::juce_gui_basics
+            juce::juce_gui_extra
             VocalSpectrumI18n
         PUBLIC
             juce::juce_recommended_config_flags)

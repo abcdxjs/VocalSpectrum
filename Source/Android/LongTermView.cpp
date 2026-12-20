@@ -1,5 +1,6 @@
 #include "LongTermView.h"
 
+
 namespace vs
 {
 
@@ -125,10 +126,14 @@ void LongTermView::renderVisibleRegion (SpectrogramData& data, const ColorMap& m
                 return static_cast<juce::uint32> (sum / static_cast<double> (jmax (1, counted)));
             };
 
-            *reinterpret_cast<juce::uint32*> (reinterpret_cast<char*> (bd.data)
-                                              + static_cast<ptrdiff_t> (y) * bd.lineStride
-                                              + static_cast<ptrdiff_t> (x) * bd.pixelStride)
-                = (mean (sumA) << 24) | (mean (sumR) << 16) | (mean (sumG) << 8) | mean (sumB);
+            /*  Through PixelARGB rather than a hand-packed uint32: JUCE lays PixelARGB out as
+                B,G,R,A on the desktop but R,G,B,A on Android (juce_PixelFormats.h, indexR differs),
+                so a value written in ARGB mask order has red and blue swapped on the phone. */
+            auto* pixel = reinterpret_cast<juce::PixelARGB*> (reinterpret_cast<char*> (bd.data)
+                                                              + static_cast<ptrdiff_t> (y) * bd.lineStride
+                                                              + static_cast<ptrdiff_t> (x) * bd.pixelStride);
+            *pixel = juce::PixelARGB (static_cast<juce::uint8> (mean (sumA)), static_cast<juce::uint8> (mean (sumR)),
+                                      static_cast<juce::uint8> (mean (sumG)), static_cast<juce::uint8> (mean (sumB)));
         }
     }
 }

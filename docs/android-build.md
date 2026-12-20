@@ -63,3 +63,34 @@ adb shell am start -n com.vocalspectrum.android/com.rmsl.juce.JuceActivity
 `%TEMP%\vs_android_render_probe`（临时工程，未进仓库）。它把 `Source/Android/LongTermView.cpp`
 与 `AnalysisEngine` 一起编译，加载真实音频、跑完离线分析、`createComponentSnapshot` 出图。
 2026-12-20 实测 `F#4 ta.flac` 输出 360×700 的图，长时图/音符网格/HZ 列/时间轴/音高线/播放头均正常。
+
+## 2026-12-20 上真机（模拟器）跑通时踩到的几件事
+
+模拟器：AEHD 2.2 驱动装好后 `emulator -accel-check` 显示可用，AVD 用 `-no-window -gpu swiftshader_indirect`
+一条命令后台跑，开机约 1 分钟。没有 AEHD 时 `-accel off`（TCG）会卡在启动（qemu 进程 CPU 不动），
+`ANDROID_I_WANT_MY_TCG=yes` 也没用。
+
+1. **`JuceActivity.appOnResume` 的 UnsatisfiedLinkError**：JUCE 的 `JuceActivity.java` 声明了
+   `appOnResume` / `appNewIntent` 两个 native 方法，它们的 C++ 实现只在定义了
+   `JUCE_PUSH_NOTIFICATIONS_ACTIVITY` 时才编译。必须像 Projucer 模板那样在安卓目标里同时定义
+   `JUCE_PUSH_NOTIFICATIONS=1` 和 `JUCE_PUSH_NOTIFICATIONS_ACTIVITY="com/rmsl/juce/JuceActivity"`
+   并链接 `juce::juce_gui_extra`（不然推模块里的 `juce_handleNotificationIntent` 也找不到）。
+2. **窗口内容被压成 0×0、屏幕一片 Android 默认浅色**：`DocumentWindow` 里光 `setFullScreen(true)` 不够，
+   JUCE 模板在它之后还有 `setVisible(true)`；另外照模板用 `setUsingNativeTitleBar(true)`，内容初始尺寸
+   给一个小值（640×360）。`setContentOwned(comp, true)` 是"内容尺寸变则窗口跟着变"，内容被缩成 0
+   时窗口就缩成 2×28，JUCE 视图只剩 6×77 像素。
+3. **颜色 R/B 互换（蓝变红）**：JUCE 在 Android 上把 `PixelARGB` 的内存字节序定成 R,G,B,A
+   （`juce_PixelFormats.h`：`indexR=0,indexB=2`），桌面是 B,G,R,A。`renderVisibleRegion` 里不能直接写
+   `(a<<24)|(r<<16)|(g<<8)|b` 的 uint32，要经 `juce::PixelARGB (a, r, g, b)` 写（Android 版 LongTermView 已这样写；
+   桌面版 SpectrogramView.cpp 仍是直接写 uint32，它在 Windows 上是对的）。
+4. **状态栏/导航栏压住界面**：JUCE 9 在 Android 上强制 edge-to-edge。`Display::safeAreaInsets` 是
+   在 `Displays::findDisplays` 里算好的逻辑像素值（本机模拟器横向：上 24 状态栏、左 49 挖孔、右 48 导航栏），
+   `MainComponent::resized()` 直接把它从可用区域里裁掉即可，不用自己写 Activity。
+5. **横屏**：`AndroidManifest.xml` 的 activity 加 `android:screenOrientation="landscape"`。
+6. **Gradle wrapper**：`Builds/Android/gradle/wrapper/gradle-wrapper.properties` 目前指向本机
+   `file:///D:/gradle-dist/gradle-9.5.1-all.zip`（zip 不在时包装器会重新下载，解压目录在
+   `gradle-home/wrapper/dists/...` 也救不了）。推到别处之前改成官方 https URL 或确认那边能连
+   `services.gradle.org`。
+7. 模拟器屏幕物理 1080×2340、密度 2.75，横向逻辑分辨率 851×393；打开真实文件用的是
+   `adb push "F#4 ta.flac" /sdcard/Download/` → 点"打开文件" → DocumentsUI（首次要拉出抽屉选
+   Downloads）→ 点文件。
