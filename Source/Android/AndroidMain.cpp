@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "MainComponent.h"
+#include "../Language.h"
 
 namespace
 {
@@ -12,6 +13,7 @@ public:
 
     void initialise (const juce::String&) override
     {
+        vs::applyLanguage();
         mainWindow = std::make_unique<MainWindow> (getApplicationName());
     }
 

@@ -60,6 +60,13 @@ if(ANDROID)
 
     target_include_directories(juce_jni PRIVATE Source)
 
+    #  The two wording tables are compiled into the library on Android: there is no i18n folder
+    #  beside an executable to read them from. applyLanguage() picks one by the system language.
+    juce_add_binary_data(VocalSpectrumI18n
+        SOURCES
+            "${CMAKE_SOURCE_DIR}/i18n/en.txt"
+            "${CMAKE_SOURCE_DIR}/i18n/zh.txt")
+
     juce_generate_juce_header(juce_jni)
 
     target_link_libraries(juce_jni
@@ -69,6 +76,7 @@ if(ANDROID)
             juce::juce_audio_formats
             juce::juce_dsp
             juce::juce_gui_basics
+            VocalSpectrumI18n
         PUBLIC
             juce::juce_recommended_config_flags)
 else()

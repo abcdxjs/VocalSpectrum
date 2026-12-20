@@ -2,6 +2,10 @@
 
 #include "AppSettings.h"
 
+#if JUCE_ANDROID
+ #include <BinaryData.h>
+#endif
+
 namespace vs
 {
 
@@ -38,6 +42,18 @@ juce::File mappingFile (const juce::String& language)
 
 void applyLanguage()
 {
+#if JUCE_ANDROID
+    /*  安卓版没有语言设置项：跟着系统语言走（中文系统用中文，其它用英文）。两份映射表是
+        用 juce_add_binary_data 打进库里的，手机上不存在可读的文件目录。 */
+    auto wanted = juce::SystemStats::getUserLanguage().toLowerCase().startsWith ("zh") ? "zh" : "en";
+    runningLanguage = wanted;
+
+    const char* data = wanted == "zh" ? BinaryData::zh_txt : BinaryData::en_txt;
+    const int size = wanted == "zh" ? BinaryData::zh_txtSize : BinaryData::en_txtSize;
+
+    juce::LocalisedStrings::setCurrentMappings (new juce::LocalisedStrings (juce::String::fromUTF8 (data, size), false));
+    return;
+#else
     /*  English on a machine that has never said otherwise: the program is published, and the
         settings page's language row is where a user chooses Chinese, not settings.ini. An install
         that has been used before carries its own value and is untouched by this default. */
@@ -55,6 +71,7 @@ void applyLanguage()
     juce::LocalisedStrings::setCurrentMappings (file.existsAsFile()
         ? new juce::LocalisedStrings (file, false)
         : nullptr);
+#endif
 }
 
 const juce::String& currentLanguage()  { return runningLanguage; }
