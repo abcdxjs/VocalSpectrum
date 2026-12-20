@@ -156,9 +156,17 @@ namespace
 {
 juce::File settingsFile()
 {
+   #if JUCE_ANDROID
+    /*  There is no writable folder beside the executable on Android -- it lives inside the APK --
+        so the file goes in the app's own data directory. The phone build ships fixed parameters
+        (no settings page), so this is a place to look, not a place the UI writes to. */
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("settings.ini");
+   #else
     return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
                .getParentDirectory()
                .getChildFile ("settings.ini");
+   #endif
 }
 
 /** Kept in insertion order so the file reads the same way every time it is rewritten. */

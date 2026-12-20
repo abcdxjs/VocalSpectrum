@@ -1,7 +1,9 @@
 #include "AnalysisEngine.h"
 
 #include "PianoTone.h"
-#include "MacApeFormat.h"
+#if ! JUCE_ANDROID
+ #include "MacApeFormat.h"   // Windows only: the decoder is a DLL loaded at run time
+#endif
 
 #include <chrono>
 
@@ -760,7 +762,9 @@ AnalysisEngine::AnalysisEngine()
 {
     lifetime = std::make_shared<Lifetime>();
     formatManager.registerBasicFormats();
+#if ! JUCE_ANDROID
     formatManager.registerFormat (new MacApeFormat(), true);
+#endif
     formatManager.registerFormat (new OggOpusFormat(), false);
     readAhead.startThread (juce::Thread::Priority::normal);
 
@@ -1769,8 +1773,8 @@ void AnalysisEngine::openWithReader (const juce::File& requested, const juce::Fi
     recordingSession.store (false);
     documentEditable.store (false);
     savedRecordingFrames.store (0);
-    recordingFile = {};
-    takeOriginFile = {};
+    recordingFile = juce::File{};
+    takeOriginFile = juce::File{};
 
     stopLive();
     transport.stop();
@@ -1995,13 +1999,13 @@ void AnalysisEngine::closeFile()
     /*  Nothing is left on screen for a region to point at. */
     clearMarkers();
 
-    currentFilePath = {};
-    analysisFilePath = {};
+    currentFilePath = juce::File{};
+    analysisFilePath = juce::File{};
     fileLoaded.store (false);
     loadingFile.store (false);
     recordingSession.store (false);   // no document is left for the microphone to write on
     documentEditable.store (false);
-    takeOriginFile = {};
+    takeOriginFile = juce::File{};
     mode.store (liveActive.load() ? Mode::live : Mode::idle);
     stateChanged.sendChangeMessage();
 }
@@ -2523,7 +2527,7 @@ bool AnalysisEngine::convertFileToRecordingSession()
         longer or shorter than the file was, so "unsaved" has to mean "not what the last save wrote",
         never "not as long as the file it came from". */
     savedRecordingFrames.store (0);
-    recordingFile = {};
+    recordingFile = juce::File{};
     /*  The document is still the file it was made out of, and the strip says so by keeping that
         file's tab rather than adding a nameless recording beside it. The file the user opened is
         the one to name here: source may be the copy the analysis decoded into, which is a temp file
@@ -2533,8 +2537,8 @@ bool AnalysisEngine::convertFileToRecordingSession()
 
     /*  The playhead stays where it was: that is where the take starts. */
     fileDuration.store (static_cast<double> (total) / jmax (1.0, rate));
-    currentFilePath = {};
-    analysisFilePath = {};
+    currentFilePath = juce::File{};
+    analysisFilePath = juce::File{};
     fileLoaded.store (false);
     loadingFile.store (false);
     recordingSession.store (true);
@@ -2560,8 +2564,8 @@ void AnalysisEngine::createNewRecording()
         one's and the record button would appear to have added nothing. */
     recordingSession.store (false);
     savedRecordingFrames.store (0);
-    recordingFile = {};
-    takeOriginFile = {};
+    recordingFile = juce::File{};
+    takeOriginFile = juce::File{};
     recordingLoaded.store (false);
     detachRecordingSource();
 
@@ -3090,8 +3094,8 @@ void AnalysisEngine::closeRecording()
     savedRecordingFrames.store (0);
     lastVoicedSample.store (-1);
     liveRecordingRate.store (0.0);
-    recordingFile = {};
-    takeOriginFile = {};
+    recordingFile = juce::File{};
+    takeOriginFile = juce::File{};
 
     {
         const juce::ScopedLock sl (recordingLock);

@@ -1,0 +1,2 @@
+rootProject.name = 'VocalSpectrumAndroid'
+include ':app'

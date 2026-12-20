@@ -24,10 +24,15 @@ juce::File mappingFile (const juce::String& language)
         return builtFrom;
    #endif
 
+   #if JUCE_ANDROID
+    // No file beside the executable to read on Android; unmapped, the Chinese source text shows.
+    return {};
+   #else
     return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
                .getParentDirectory()
                .getChildFile ("i18n")
                .getChildFile (name);
+   #endif
 }
 } // namespace
 

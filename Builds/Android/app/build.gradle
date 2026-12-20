@@ -1,0 +1,32 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.vocalspectrum.android"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.vocalspectrum.android"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    /*  JUCE 的安卓入口（Java.initialiseJUCE / JuceApp / JuceActivity / Receiver）就在这些目录里，
+        照 JUCE 自己的 Gradle 模板列的三处：javacore/init 提供 Java.java（loadLibrary("juce_jni")），
+        javacore/app 提供 JuceApp，javaopt/app 提供 JuceActivity 与 Receiver。 */
+    sourceSets {
+        main {
+            java.srcDirs += [
+                "../../../JUCE/modules/juce_core/native/javacore/init",
+                "../../../JUCE/modules/juce_core/native/javacore/app",
+                "../../../JUCE/modules/juce_gui_basics/native/javaopt/app"
+            ]
+        }
+    }
+}

@@ -20,6 +20,16 @@ settings.ini
 /Android/
 build-android/
 
+# Android build products (CMake out-of-source trees per ABI, Gradle intermediates, the stripped
+# native library copied into the APK staging folder).
+/build-android-*/
+Builds/Android/.gradle/
+Builds/Android/build/
+Builds/Android/app/build/
+Builds/Android/app/src/main/jniLibs/
+Builds/Android/local.properties
+*.cxx/
+
 # Working material kept on disk for comparison with VoceVista. None of it is needed to build or run
 # the program: backup/ is dated snapshots of files under experiment, test/ is 94 MB of sample audio
 # used for measurement, the two screenshot folders and 建议.docx are reference notes.
