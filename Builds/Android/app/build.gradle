@@ -17,6 +17,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildTypes {
+        release {
+            /*  手机都是 64 位 arm64，release 不带模拟器用的 x86_64。 */
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            /*  .so 压进 APK（安装时解压），两个 16 MB 的库压缩后每个约 5 MB。 */
+            useLegacyPackaging = true
+        }
+    }
+
     /*  JUCE 的安卓入口（Java.initialiseJUCE / JuceApp / JuceActivity / Receiver）就在这些目录里，
         照 JUCE 自己的 Gradle 模板列的三处：javacore/init 提供 Java.java（loadLibrary("juce_jni")），
         javacore/app 提供 JuceApp，javaopt/app 提供 JuceActivity 与 Receiver。 */

@@ -1,6 +1,7 @@
 # 安卓版：怎么编、怎么跑
 
-环境安装见 `docs/android-setup.md`；本次改动（单文件长时图）在 `android` 分支上。
+环境安装见 `docs/android-setup.md`。本文记录安卓版当前的构建方式、模拟器用法与踩过的坑；实现位于
+`Source/Android` 与 `Builds/Android`。
 
 ## 编译
 
@@ -94,3 +95,91 @@ adb shell am start -n com.vocalspectrum.android/com.rmsl.juce.JuceActivity
 7. 模拟器屏幕物理 1080×2340、密度 2.75，横向逻辑分辨率 851×393；打开真实文件用的是
    `adb push "F#4 ta.flac" /sdcard/Download/` → 点"打开文件" → DocumentsUI（首次要拉出抽屉选
    Downloads）→ 点文件。
+8. **`build-apk.bat` 的 for 块**：`%BUILD_DIR%` 在 `for (...) do (...)` 里是解析期展开，会变成空串，
+   CMake 就把产物建到仓库根目录。已改成 `for` 里 `call :build_abi %%A` 子程序写法；如果又见到根目录出现
+   `CMakeCache.txt` / `juce_jni_artefacts`，就是这里又坏了。
+9. **文件选择器把 ogg/opus/m4a/aac/wma 显示为灰色不可选**：JUCE 的安卓 FileChooser 把扩展名转 MIME 时查
+   `juce_common_MimeTypes.cpp` 的表，里面没有这些扩展名，转不出 MIME 就被 DocumentsUI 过滤掉。安卓版在
+   `MainComponent` 构造时用 `juce::FileChooser::registerCustomMimeTypeForFileExtension` 补注册；
+   `.aac` 在安卓 MediaStore 里的 MIME 是 `audio/aac-adts`（不是 `audio/aac`）。
+10. **红米等系统选择"音乐/音频"返回的不是文档 URI**：`content://media/external/audio/media/…` 这种 MediaStore
+    URI 会让 `AndroidDocument::fromDocument` 返回空，之前直接 `return` 导致"点了没反应也没报错"。现在文档流
+   打不开或不是文档 URI 时，退回 `url.getFileName()`（ContentResolver 查 `_display_name`）+ `juce::WebInputStream`
+   （对 `content://` 走 `ContentResolver.openInputStream`）流式拷进缓存；任何失败都会弹 "打开失败"。
+11. **安卓解码范围**：wav/aiff/flac/mp3/ogg(vorbis/opus) 用 JUCE 内置；m4a/aac/mp4 用系统 `MediaCodec`
+   （NDK `libmediandk`，`AnalysisEngine.cpp` 的 `decodeWithAndroidMediaCodec`），不需要下载额外库。它用
+   `AMediaExtractor_setDataSourceFd`（纯路径传给 `setDataSource` 会返回 UNSUPPORTED），把解码结果写成
+   与桌面 Media Foundation 相同的缓存 float wav；默认输出 16-bit PCM，`pcm-encoding` 为 4 时按 float 读。
+   wma/wv/ape 等安卓没有系统解码器，会弹出"解不开这个文件 + 原因"的提示。
+12. **安卓录音**：启动时音频设备只开输出（`initialiseDevices(0, 2)`），避免未授权就碰麦克风；点"文件 →
+   新建录音"（`engine.createNewRecording()`）后录音键才启用，第一次按录音用
+   `juce::RuntimePermissions::request(RuntimePermissions::recordAudio)` 要权限，授权后
+   `engine.enableInputDevice()` 以 (2,2) 重开设备再 `startLive()`。模拟器里麦克风输入常是静音，录出来几乎全黑
+   属正常；保存的 wav 是 44.1k 单声道 24-bit（默认 takeChannels=1），文件大小可反推时长。
+13. **安卓保存**："保存文件"先让引擎写进缓存 `vs-save.wav`，再用 `FileChooser(saveMode)` 的
+   `ACTION_CREATE_DOCUMENT` 让用户选位置；返回的 content URI 是文档 URI，用
+   `AndroidDocument::fromDocument(url).createOutputStream()` 把缓存拷过去。文件菜单用
+   `juce::PopupMenu::showMenuAsync(...withTargetComponent(&fileButton))`，在安卓上正常弹出，uiautomator 也能把
+   菜单项当 View 读出 content-desc 和 bounds，方便自动点。右侧瞬时图默认是竖向（桌面 Windows 样式，
+   `InstantSpectrumView::horizontal=false`）。
+14. **安卓设置面板与音量条**：`SettingsPanel` 是主界面上的覆盖层，只有"频率标尺"和"界面"两组；确定时写
+   `getAppSettings()` 并保存 `frequencyScale.* / layout.spectrumPanePercent / layout.spectrumHorizontal /
+   display.pitchLine* / language`（亮度、contrastDb 与桌面一样不落 ini）。语言选完下次启动生效
+   （`Language.cpp` 安卓分支先读 `language`，没写才跟系统语言）。瞬时图左侧 dB 条宽 30 dp，单指按住上下拖通过
+   `dbTopChanged` 改 `colorMap.brightnessDb`（限制 -40..0），总 dB 范围由 contrastDb 决定保持不变；
+   改颜色后要调 `LongTermView::refreshColours()` 作废列图缓存，否则左图仍是旧颜色。
+15. **多线程分析**：离线长时 pass 的列按 `analysisThreadLimit` 分给多个 `std::thread` 并行
+   （`runSplitFilePass`，每块至少 `minSecondsPerChunk = 20 s`，所以 40 s 以内的文件走串行）；线程数默认
+   逻辑核数的一半，上限为核数。Android 设置面板未放这项，可改 `settings.ini` 的
+   `performance.analysisThreadLimit`。
+16. **设置页 Hz 精度**：频段上下限内部可能是小数（131 降八度 = 65.5 Hz），界面只显示取整后的数字。
+   点确定时只能把用户真改过的 Hz 输入框解析回设置（`shownLowHz`/`shownHighHz` 对比），否则会把 65.5
+   回写成 66，再升八度变成 132 而不是 131。
+17. **加载中的状态条**：`refreshStatus()` 必须先判 `isLoadingFile()` 再判"没有文件"，否则加载大文件期间
+   状态条会显示"未打开文件"；进度还需在 `MainComponent::timerCallback` 里随加载刷新。打开新文档时
+   `LongTermView::fitWindowToDocument()` 连 `renderCache`/版本号一起清，避免旧文件的列图缓存残留。
+18. **保存格式**：安卓"保存文件"先弹 WAV/FLAC/M4A 选择；WAV/FLAC 由 `writeRecording` 走 JUCE 自带编码器
+   （FLAC 24-bit 内置，无需库），M4A 由 `encodeWithAndroidMediaCodec` 用系统 MediaCodec 编 AAC-LC
+   （`audio/mp4a-latm`，profile=2）+ NDK `AMediaMuxer` 封 MP4，也无需新库；模拟器录 4 秒保存后用
+   ffprobe 验证 flac=44100/mono/4.26s、m4a=AAC/44100/mono/4.25s。
+19. **APE 支持**：官方 Monkey's Audio SDK 13.72（BSD-3，用户放在仓库根 `Monkey's Audio_1372_SDK/`，
+   源码已拷进 `ThirdParty/MACLib/Source/{MACLib,Shared}`，License 在 `ThirdParty/MACLib/License.txt`）
+   在 Android CMake 里编成静态库 `maclib` 链进 `juce_jni`；`MacApeFormat.cpp` 的安卓分支直接调
+   `CreateIAPEDecompress`/`GetData`/`Seek`（不经过 Media3/ExoPlayer，也不用 Windows DLL）。Windows 仍走
+   `MACDll64.dll`。Android 系统 MIME 表把 `.ape` 报成 `application/octet-stream`，所以
+   `registerAndroidMimeTypes()` 给 ape 额外注册了 `application/octet-stream` 让 DocumentsUI 可选，
+   `openUrl` 再按扩展名白名单挡回其他 octet-stream 文件。模拟器实测 `[Joanie Madden] Bantry Girls Lament.ape`
+   能出长时图、音高线和右侧瞬时图，点选 seek 正常。
+20. **安卓排版细节**：载入长文件时用 `LoadingOverlay`（主界面子组件，半透明遮罩压暗 + 居中圆角框 +
+   标题/说明/进度条，挡住底下点击，覆盖在最上层）代替仅状态栏文字，进度随 `timerCallback` 刷新。
+   右侧竖向 dB 条宽 22 dp（字号 8 刻度缩小），左侧频率 Hz 栏宽 32 dp（字号 10）。最左边新增紧凑
+   `KeyboardView`（38 dp：20 dp 黑键宽 + 18 dp 音名白键面），按等宽白键条画，音名写在白键面上，
+   黑键是缝上的小黑块；音高检测到的键标红，点琴键调用 `playReferencePitch` 响一声参考音。
+21. **安卓导出截图与排版微调**：右上角"导出截图"打开 `ExportPanel`（导出范围 整个程序窗口/所选视图、
+   三个视图复选、文件名、格式 PNG/JPG/BMP/WebP，与桌面 ExportWindow 对齐），导出时按 `display->scale`
+   以原生分辨率快照所选面板/整窗，写缓存后走 SAF 保存。右侧 dB 条 22 dp、左侧 Hz 栏 27 dp（字号 9.5）；
+   钢琴键盘宽 30 dp（17 黑键宽 + 13 白键面），整个键区底色必须铺白再画黑键，否则黑键左半边会显暗。
+   右侧瞬时图左下角绘制 Windows 同款音高信息框（Pitch: / 音名+音分 / Hz / dB）。
+22. **输入音源选择**：顶栏播放按钮右边有"录音输入源"下拉框，列表来自 Oboe 设备类型
+   `getDeviceNames(true)`（系统默认、内置麦克风、带麦耳机、USB/蓝牙等），只在启动时枚举一次（Oboe 的
+   `scanForDevices()` 保持空实现，插拔耳机后需重启才能看到新设备）。未获麦克风权限时引擎只开输出，
+   `setInputDevice()` 只记住 `preferredInputDeviceType/Name`，等 `enableInputDevice()` 申请到权限重开
+   (2,2) 后再应用该输入源；已开输入时直接 `setAudioDeviceSetup` 切换。`getInputDevices()` 在安卓上会
+   过滤 telephony / remote submix / FM tuner / echo reference / BLE speaker 等虚拟源并按设备名去重
+   （小米手机上内置麦克风会被 AudioManager 报成两条同名 device id；蓝牙 telephony 耳机保留）。
+23. **界面菜单与关于面板**：顶栏在"文件"和"设置"之间放"界面"菜单，7 项与 Windows View 菜单一致
+   （钢琴键盘 / 频率刻度 / 瞬时频谱面板 / 音量状态栏的显示勾选 + 适应整个文件 / 放大 / 缩小时间轴），
+   开关写入 `layout.showKeys/showFrequencyScale/showIntensityScale/showSpectrum`。显示开关会改
+   `LongTermView::setShowFrequencyScale` / `InstantSpectrumView::setShowIntensityScale` 的绘图区与
+   dB 拖动手柄，并触发 `resized()`。最右边"关于"不调用 `AlertWindow` 独立弹窗——真机上独立模态
+   窗口会导致无响应/卡死，改成主界面子组件 `AboutPanel`（半透明遮罩 + 居中圆角卡片 + 关闭按钮），
+   与设置页、导出页同一思路。桌面版关于窗口则因 `AlertWindow` 先按文本长度平方根算窄列、再按自定义
+   组件撑宽却不会重排文字，改成固定宽 `Label` 承载正文。
+24. **导出面板紧凑化、蓝纱高亮与隐藏视图禁选**：`ExportPanel` 不再是整屏面板，而是主界面子组件上的
+   居中卡片（约占屏幕四分之一面积，宽约 48%、高约 53%，上下限 340–420 × 192–210 dp），从上到下排成
+   导出范围 → 选择视图（三项同一行，键盘占 38% 宽）→ 输出（文件名与格式同一行）→ 按钮；卡片外不画
+   不透明底，只有卡片本身有底色和描边，不挡住主界面。勾选视图时由 `MainComponent` 的
+   `exportTintOverlay`（与 Windows 相同的 `0.20, 0.45, 1.0, 0.30` 蓝色）覆盖对应面板：
+   `ExportPanel::onSelectionChanged` 在勾选、切范围、显示/隐藏及刷新时上报，隐藏或导出时清空。
+   "界面"菜单隐藏的键盘/短时图在打开导出时置灰且取消勾选，也不计入导出集合；
+   两个版本都做了这层判定。`ExportLookAndFeel` 用 12 px 勾选格，英文长标签在半宽列里不被截断。

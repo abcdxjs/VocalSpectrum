@@ -43,9 +43,13 @@ juce::File mappingFile (const juce::String& language)
 void applyLanguage()
 {
 #if JUCE_ANDROID
-    /*  安卓版没有语言设置项：跟着系统语言走（中文系统用中文，其它用英文）。两份映射表是
-        用 juce_add_binary_data 打进库里的，手机上不存在可读的文件目录。 */
-    auto wanted = juce::SystemStats::getUserLanguage().toLowerCase().startsWith ("zh") ? "zh" : "en";
+    /*  设置页里选过的语言写进 settings.ini；没选过就跟系统语言走（中文系统用中文，其它用英文）。
+        两份映射表是用 juce_add_binary_data 打进库里的，手机上不存在可读的文件目录。 */
+    auto wanted = getSetting ("language", "");
+
+    if (wanted.isEmpty())
+        wanted = juce::SystemStats::getUserLanguage().toLowerCase().startsWith ("zh") ? "zh" : "en";
+
     runningLanguage = wanted;
 
     const char* data = wanted == "zh" ? BinaryData::zh_txt : BinaryData::en_txt;

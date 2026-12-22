@@ -41,6 +41,10 @@ public:
 
     void setTargets (const juce::File& startFolder, const juce::String& suggestedName);
 
+    /** Which panes are actually on screen right now: a hidden pane cannot go into the picture,
+        so its tick box is greyed out and left unticked rather than promising something absent. */
+    void setAvailableViews (bool keyboardShown, bool shortTermShown);
+
     /** Tells the owner what the page currently asks for. Called on every change and on showing the
         dialog -- a window that is already visible reports no change of visibility when it is raised. */
     void updateSelection();
@@ -89,6 +93,7 @@ private:
     juce::TextButton exportButton { "导出"_u8 }, closeButton { "关闭"_u8 };
 
     std::unique_ptr<juce::FileChooser> chooser;
+    bool keyboardAvailable = true, shortTermAvailable = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ExportWindow)
 };

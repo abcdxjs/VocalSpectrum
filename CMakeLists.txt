@@ -24,6 +24,76 @@ endif()
 add_subdirectory(JUCE)
 
 if(ANDROID)
+    # 官方 Monkey's Audio SDK 13.72（BSD-3）编成静态库，给安卓版的 APE 读取用。
+    set(MACLIB_ROOT "${CMAKE_SOURCE_DIR}/ThirdParty/MACLib/Source")
+    set(MACLIB_SOURCES
+        "${MACLIB_ROOT}/MACLib/APECompress.cpp"
+        "${MACLIB_ROOT}/MACLib/APECompressCore.cpp"
+        "${MACLIB_ROOT}/MACLib/APECompressCreate.cpp"
+        "${MACLIB_ROOT}/MACLib/APEDecompress.cpp"
+        "${MACLIB_ROOT}/MACLib/APEDecompressCore.cpp"
+        "${MACLIB_ROOT}/MACLib/APEHeader.cpp"
+        "${MACLIB_ROOT}/MACLib/APEInfo.cpp"
+        "${MACLIB_ROOT}/MACLib/APELink.cpp"
+        "${MACLIB_ROOT}/MACLib/APETag.cpp"
+        "${MACLIB_ROOT}/MACLib/BitArray.cpp"
+        "${MACLIB_ROOT}/MACLib/FloatTransform.cpp"
+        "${MACLIB_ROOT}/MACLib/MACLib.cpp"
+        "${MACLIB_ROOT}/MACLib/MACProgressHelper.cpp"
+        "${MACLIB_ROOT}/MACLib/MD5.cpp"
+        "${MACLIB_ROOT}/MACLib/NewPredictor.cpp"
+        "${MACLIB_ROOT}/MACLib/NNFilter.cpp"
+        "${MACLIB_ROOT}/MACLib/NNFilterGeneric.cpp"
+        "${MACLIB_ROOT}/MACLib/Prepare.cpp"
+        "${MACLIB_ROOT}/MACLib/UnBitArray.cpp"
+        "${MACLIB_ROOT}/MACLib/UnBitArrayBase.cpp"
+        "${MACLIB_ROOT}/MACLib/WAVInputSource.cpp"
+        "${MACLIB_ROOT}/MACLib/Interim.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/APEDecompressCoreOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/APEDecompressOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/AntiPredictorExtraHighOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/AntiPredictorFastOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/AntiPredictorHighOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/AntiPredictorNormalOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/AntiPredictorOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/NewPredictorOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/UnBitArrayOld.cpp"
+        "${MACLIB_ROOT}/MACLib/Old/UnMACOld.cpp"
+        "${MACLIB_ROOT}/Shared/BufferIO.cpp"
+        "${MACLIB_ROOT}/Shared/CharacterHelper.cpp"
+        "${MACLIB_ROOT}/Shared/CircleBuffer.cpp"
+        "${MACLIB_ROOT}/Shared/CPUFeatures.cpp"
+        "${MACLIB_ROOT}/Shared/CRC.cpp"
+        "${MACLIB_ROOT}/Shared/GlobalFunctions.cpp"
+        "${MACLIB_ROOT}/Shared/MemoryIO.cpp"
+        "${MACLIB_ROOT}/Shared/Semaphore.cpp"
+        "${MACLIB_ROOT}/Shared/StdLibFileIO.cpp"
+        "${MACLIB_ROOT}/Shared/Thread.cpp"
+        "${MACLIB_ROOT}/Shared/WholeFileIO.cpp")
+
+    if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "armeabi-v7a")
+        list(APPEND MACLIB_SOURCES "${MACLIB_ROOT}/MACLib/NNFilterNeon.cpp")
+    elseif(ANDROID_ABI STREQUAL "x86_64" OR ANDROID_ABI STREQUAL "x86")
+        list(APPEND MACLIB_SOURCES
+            "${MACLIB_ROOT}/MACLib/NNFilterSSE2.cpp"
+            "${MACLIB_ROOT}/MACLib/NNFilterSSE4.1.cpp"
+            "${MACLIB_ROOT}/MACLib/NNFilterAVX2.cpp"
+            "${MACLIB_ROOT}/MACLib/NNFilterAVX512.cpp")
+        set_source_files_properties("${MACLIB_ROOT}/MACLib/NNFilterSSE2.cpp"
+            PROPERTIES COMPILE_FLAGS "-msse2")
+        set_source_files_properties("${MACLIB_ROOT}/MACLib/NNFilterSSE4.1.cpp"
+            PROPERTIES COMPILE_FLAGS "-msse4.1")
+        set_source_files_properties("${MACLIB_ROOT}/MACLib/NNFilterAVX2.cpp"
+            PROPERTIES COMPILE_FLAGS "-mavx2")
+        set_source_files_properties("${MACLIB_ROOT}/MACLib/NNFilterAVX512.cpp"
+            PROPERTIES COMPILE_FLAGS "-mavx512dq -mavx512bw")
+    endif()
+
+    add_library(maclib STATIC ${MACLIB_SOURCES})
+    target_include_directories(maclib PUBLIC "${MACLIB_ROOT}/Shared" "${MACLIB_ROOT}/MACLib")
+    target_compile_definitions(maclib PRIVATE PLATFORM_ANDROID)
+    target_compile_options(maclib PRIVATE -fexceptions -frtti -w)
+
     # 安卓版：产物必须是 libjuce_jni.so -- JUCE 的 Java 入口 (modules/juce_core/native/javacore/
     # init/com/rmsl/juce/Java.java) 里写死了 System.loadLibrary ("juce_jni")，所以目标就叫 juce_jni。
     # Gradle 壳在 Builds/Android，只做 Java/Manifest/打包；本目录产出的 .so 由构建脚本放进 jniLibs。
@@ -38,7 +108,14 @@ if(ANDROID)
         PRIVATE
             Source/Android/AndroidMain.cpp
             Source/Android/MainComponent.cpp
+            Source/Android/AboutPanel.cpp
+            Source/Android/KeyboardView.cpp
+            Source/Android/LoadingOverlay.cpp
             Source/Android/LongTermView.cpp
+            Source/Android/InstantSpectrumView.cpp
+            Source/Android/ExportPanel.cpp
+            Source/Android/SettingsPanel.cpp
+            Source/Android/TransportButton.cpp
             Source/AppSettings.cpp
             Source/Language.cpp
             Source/Utf8Literal.h
@@ -48,6 +125,7 @@ if(ANDROID)
             Source/Analysis/PitchDetector.cpp
             Source/Analysis/SpectrogramData.cpp
             Source/Engine/AnalysisEngine.cpp
+            Source/Engine/MacApeFormat.cpp
             Source/Engine/PianoTone.cpp)
 
     target_compile_definitions(juce_jni
@@ -84,6 +162,8 @@ if(ANDROID)
             juce::juce_gui_basics
             juce::juce_gui_extra
             VocalSpectrumI18n
+            maclib
+            mediandk
         PUBLIC
             juce::juce_recommended_config_flags)
 else()

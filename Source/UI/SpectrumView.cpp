@@ -1,6 +1,8 @@
 #include "SpectrumView.h"
 #include "UiScale.h"
 
+#include "../Utf8Literal.h"
+
 namespace vs
 {
 
@@ -495,14 +497,14 @@ void SpectrumView::paint (juce::Graphics& g)
         atCursor.levelDb = frequencyLevels.getUnchecked (cursorStep);
         atCursor.valid = true;
 
-        drawInfoBox (g, plot, "Cursor:",
+        drawInfoBox (g, plot, "Cursor:"_u8,
                      atCursor.noteName (concertA, scale.getSettings().notation) + " " + atCursor.centsText (concertA),
                      juce::String (juce::roundToInt (atCursor.frequencyHz)) + " Hz",
                      juce::String (atCursor.levelDb, 0) + " dB");
     }
     else if (pitch.valid)
     {
-        drawInfoBox (g, plot, "Pitch:",
+        drawInfoBox (g, plot, "Pitch:"_u8,
                      pitch.noteName (concertA, scale.getSettings().notation) + " " + pitch.centsText (concertA),
                      juce::String (juce::roundToInt (pitch.frequencyHz)) + " Hz",
                      juce::String (pitch.levelDb, 3) + " dB");
@@ -559,9 +561,6 @@ void SpectrumView::drawInfoBox (juce::Graphics& g, juce::Rectangle<float> plot, 
 {
     auto box = juce::Rectangle<float> (plot.getX() + px (6.0), plot.getBottom() - px (82.0),
                                        px (118.0), px (78.0));
-
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.fillRect (box);
 
     g.setColour (juce::Colours::white);
     g.setFont (juce::Font (px (14.0), juce::Font::bold));

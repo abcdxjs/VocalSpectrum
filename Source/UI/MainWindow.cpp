@@ -2824,6 +2824,7 @@ void MainWindow::showExport()
     else
         exportWindow->setTargets (folder, suggested);
 
+    exportWindow->setAvailableViews (content->isKeyboardShown(), content->isSpectrumShown());
     exportWindow->setVisible (true);
     exportWindow->toFront (true);
 
@@ -2844,13 +2845,42 @@ void MainWindow::showAbout()
 
     // Adjacent literals would concatenate into one before _u8 runs, and no mapping key holds the
     // whole paragraph -- hence the +, which keeps each line its own lookup.
-    juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon, "关于 VocalSpectrum"_u8,
+    const juce::String message =
         "用 JUCE 9 复刻 VoceVista 的核心分析功能：\n"_u8
         + "实时频谱 / 音高追踪 (YIN) / 文件声谱图。\n\n"_u8
         + "设置项目见菜单栏的\"设置 Settings\"。"_u8 + "\n"
         + "VoceVista 官网：www.sygyt.com"_u8 + "\n\n"
         + "版本"_u8 + " " + version + "\n"
-        + "开发 Agent：Qoder（主要模型 Qwen3.8-Flash）"_u8);
+        + "开发 Agent：Qoder（主要模型 Qwen3.8-Flash）"_u8;
+
+    /*  AlertWindow lays its own message out at the width it guessed from the string's square root
+        before any custom component is seen: the probe below widens the dialog, but textLayout has
+        already been wrapped for the narrow column. So the message goes in a fixed-width Label
+        instead, and the alert itself carries only its title. */
+    constexpr int messageWidth = 520;
+    auto* alert = new juce::AlertWindow ("关于 VocalSpectrum"_u8, {}, juce::AlertWindow::InfoIcon, nullptr);
+    alert->addButton ("OK"_u8, 1, juce::KeyPress (juce::KeyPress::returnKey));
+
+    auto messageFont = alert->getLookAndFeel().getAlertWindowMessageFont();
+    juce::AttributedString attributed;
+    attributed.append (message, messageFont);
+    juce::TextLayout layout;
+    layout.createLayout (attributed, static_cast<float> (messageWidth));
+
+    auto* messageLabel = new juce::Label();
+    messageLabel->setFont (messageFont);
+    messageLabel->setColour (juce::Label::textColourId, alert->findColour (juce::AlertWindow::textColourId));
+    messageLabel->setJustificationType (juce::Justification::topLeft);
+    messageLabel->setInterceptsMouseClicks (false, false);
+    messageLabel->setBorderSize (juce::BorderSize<int> (0, 25, 0, 0));
+    messageLabel->setText (message, juce::dontSendNotification);
+    messageLabel->setSize (messageWidth, juce::jmax (1, juce::roundToInt (std::ceil (layout.getHeight())) + 12));
+    alert->addCustomComponent (messageLabel);
+
+    alert->enterModalState (true, juce::ModalCallbackFunction::create ([messageLabel] (int)
+    {
+        delete messageLabel;
+    }), true);
 }
 
 } // namespace vs

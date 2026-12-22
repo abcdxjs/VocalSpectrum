@@ -340,8 +340,28 @@ void ExportWindow::resized()
 
 void ExportWindow::setViewsEnabled (bool enabled)
 {
-    for (auto* toggle : { &keyboardToggle, &longTermToggle, &shortTermToggle })
-        toggle->setEnabled (enabled);
+    keyboardToggle.setEnabled (enabled && keyboardAvailable);
+    longTermToggle.setEnabled (enabled);
+    shortTermToggle.setEnabled (enabled && shortTermAvailable);
+}
+
+void ExportWindow::setAvailableViews (bool keyboardShown, bool shortTermShown)
+{
+    keyboardAvailable = keyboardShown;
+    shortTermAvailable = shortTermShown;
+
+    const auto storedViews = getSetting ("export.views");
+    const auto stored = [&storedViews] (int id)
+    {
+        return storedViews.isEmpty()
+            || juce::StringArray::fromTokens (storedViews, ",", {}).contains (juce::String (id));
+    };
+
+    keyboardToggle.setToggleState (stored (keyboard) && keyboardAvailable, juce::dontSendNotification);
+    longTermToggle.setToggleState (stored (longTerm), juce::dontSendNotification);
+    shortTermToggle.setToggleState (stored (shortTerm) && shortTermAvailable, juce::dontSendNotification);
+    setViewsEnabled (viewsChoice.getToggleState());
+    updateSelection();
 }
 
 void ExportWindow::browseFolder()
@@ -397,11 +417,11 @@ juce::SparseSet<int> ExportWindow::selectedViews() const
     if (wholeChoice.getToggleState())
         return views;
 
-    if (longTermToggle.getToggleState())
+    if (longTermToggle.getToggleState() && longTermToggle.isEnabled())
         views.addRange ({ longTerm, longTerm + 1 });
-    if (shortTermToggle.getToggleState())
+    if (shortTermToggle.getToggleState() && shortTermToggle.isEnabled())
         views.addRange ({ shortTerm, shortTerm + 1 });
-    if (keyboardToggle.getToggleState())
+    if (keyboardToggle.getToggleState() && keyboardToggle.isEnabled())
         views.addRange ({ keyboard, keyboard + 1 });
 
     return views;

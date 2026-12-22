@@ -1,9 +1,7 @@
 #include "AnalysisEngine.h"
 
 #include "PianoTone.h"
-#if ! JUCE_ANDROID
- #include "MacApeFormat.h"   // Windows only: the decoder is a DLL loaded at run time
-#endif
+#include "MacApeFormat.h"
 
 #include <chrono>
 
@@ -11,6 +9,15 @@
  #include <mfapi.h>
  #include <mfidl.h>
  #include <mfreadwrite.h>
+#endif
+
+#if JUCE_ANDROID
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <media/NdkMediaCodec.h>
+ #include <media/NdkMediaExtractor.h>
+ #include <media/NdkMediaFormat.h>
+ #include <media/NdkMediaMuxer.h>
 #endif
 
 namespace vs
@@ -160,6 +167,352 @@ juce::File decodeWithFFmpeg (const juce::File& file, juce::String& error, const 
 
     return out;
 }
+
+#if JUCE_ANDROID
+juce::String androidMediaFormatString (AMediaFormat* format, const char* key)
+{
+    const char* value = nullptr;
+
+    if (format != nullptr && AMediaFormat_getString (format, key, &value) && value != nullptr)
+        return juce::String::fromUTF8 (value);
+
+    return {};
+}
+
+int32_t androidMediaFormatInt (AMediaFormat* format, const char* key, int32_t fallback)
+{
+    int32_t value = 0;
+
+    if (format != nullptr && AMediaFormat_getInt32 (format, key, &value))
+        return value;
+
+    return fallback;
+}
+
+/*  Android ships the AAC decoder in every device, so MediaCodec (NDK libmediandk) decodes
+    m4a/aac/mp4 into the same cached float wav the other fallback decoders write. Audio comes out
+    as interleaved 16-bit PCM unless the codec chooses float; both are turned into floats here. */
+juce::File decodeWithAndroidMediaCodec (const juce::File& file, juce::String& error,
+                                        const std::atomic<bool>& cancel)
+{
+    auto out = cachedDecodeTarget (file);
+
+    if (decodeCacheIsFresh (out, file))
+        return out;
+
+    struct ExtractorHolder
+    {
+        AMediaExtractor* extractor = AMediaExtractor_new();
+        ~ExtractorHolder()
+        {
+            if (extractor != nullptr)
+                AMediaExtractor_delete (extractor);
+        }
+    } extractor;
+
+    if (extractor.extractor == nullptr)
+    {
+        error = "系统的媒体提取器启动不了。"_u8;
+        return {};
+    }
+
+    const auto fd = ::open (file.getFullPathName().toRawUTF8(), O_RDONLY);
+
+    if (fd < 0)
+    {
+        error = "打不开要解码的文件。"_u8;
+        return {};
+    }
+
+    /*  The extractor takes ownership of the descriptor, and a bare path is not a valid URI for
+        AMediaExtractor_setDataSource on Android. */
+    if (const auto status = AMediaExtractor_setDataSourceFd (extractor.extractor, fd, 0,
+                                                             static_cast<off64_t> (file.getSize()));
+        status != AMEDIA_OK)
+    {
+        error = "系统媒体提取器打不开这个文件（"_u8 + juce::String (static_cast<int> (status)) + "）。"_u8;
+        return {};
+    }
+
+    juce::String mime;
+    int32_t sampleRate = 0, numChannels = 0;
+    AMediaFormat* inputFormat = nullptr;
+
+    for (size_t track = 0; track < AMediaExtractor_getTrackCount (extractor.extractor); ++track)
+    {
+        auto* format = AMediaExtractor_getTrackFormat (extractor.extractor, track);
+
+        if (format == nullptr)
+            continue;
+
+        const auto trackMime = androidMediaFormatString (format, AMEDIAFORMAT_KEY_MIME);
+
+        if (trackMime.startsWith ("audio/"))
+        {
+            mime = trackMime;
+            sampleRate = androidMediaFormatInt (format, AMEDIAFORMAT_KEY_SAMPLE_RATE, 0);
+            numChannels = androidMediaFormatInt (format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 0);
+            AMediaExtractor_selectTrack (extractor.extractor, track);
+            inputFormat = format;
+            break;
+        }
+
+        AMediaFormat_delete (format);
+    }
+
+    if (inputFormat == nullptr)
+    {
+        error = "这个文件里没有音频轨。"_u8;
+        return {};
+    }
+
+    struct CodecHolder
+    {
+        AMediaCodec* codec = nullptr;
+        bool started = false;
+        ~CodecHolder()
+        {
+            if (codec != nullptr)
+            {
+                if (started)
+                    AMediaCodec_stop (codec);
+
+                AMediaCodec_delete (codec);
+            }
+        }
+    } decoder;
+
+    decoder.codec = AMediaCodec_createDecoderByType (mime.toRawUTF8());
+
+    if (decoder.codec == nullptr)
+    {
+        AMediaFormat_delete (inputFormat);
+        error = "系统里没有 " + mime + " 的解码器。"_u8;
+        return {};
+    }
+
+    const auto configureStatus = AMediaCodec_configure (decoder.codec, inputFormat, nullptr, nullptr, 0);
+    AMediaFormat_delete (inputFormat);
+
+    if (configureStatus != AMEDIA_OK)
+    {
+        error = "系统解码器不接受这个文件的参数（"_u8 + juce::String (static_cast<int> (configureStatus)) + "）。"_u8;
+        return {};
+    }
+
+    if (const auto startStatus = AMediaCodec_start (decoder.codec); startStatus != AMEDIA_OK)
+    {
+        error = "系统解码器启动不了（"_u8 + juce::String (static_cast<int> (startStatus)) + "）。"_u8;
+        return {};
+    }
+
+    decoder.started = true;
+
+    if (out.existsAsFile() && ! out.deleteFile())
+    {
+        error = "写不出临时文件：\n"_u8 + out.getFullPathName();
+        return {};
+    }
+
+    std::unique_ptr<juce::OutputStream> stream (out.createOutputStream());
+
+    if (stream == nullptr)
+    {
+        error = "写不出临时文件：\n"_u8 + out.getFullPathName();
+        return {};
+    }
+
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    int32_t pcmEncoding = 2;   // AudioFormat.ENCODING_PCM_16BIT
+
+    auto ensureWriter = [&]() -> bool
+    {
+        if (writer != nullptr)
+            return true;
+
+        if (sampleRate <= 0 || numChannels <= 0)
+            return false;
+
+        const auto options = juce::AudioFormatWriterOptions()
+                                .withSampleRate (static_cast<double> (sampleRate))
+                                .withNumChannels (numChannels)
+                                .withBitsPerSample (32)
+                                .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+
+        juce::WavAudioFormat wav;
+        writer = wav.createWriterFor (stream, options);
+
+        if (writer == nullptr)
+            error = "写不出这个临时 wav 的头。"_u8;
+
+        return writer != nullptr;
+    };
+
+    juce::AudioBuffer<float> block;
+    int64 framesWritten = 0;
+    bool inputEOS = false, outputEOS = false;
+    int idleCount = 0;
+
+    while (! outputEOS)
+    {
+        if (cancel.load() || error.isNotEmpty())
+            break;
+
+        bool progressed = false;
+
+        if (! inputEOS)
+        {
+            const auto inputIndex = AMediaCodec_dequeueInputBuffer (decoder.codec, 0);
+
+            if (inputIndex >= 0)
+            {
+                size_t inSize = 0;
+                auto* inBuf = AMediaCodec_getInputBuffer (decoder.codec, static_cast<size_t> (inputIndex), &inSize);
+
+                if (inBuf == nullptr)
+                    break;
+
+                const auto sampleSize = AMediaExtractor_readSampleData (extractor.extractor, inBuf, inSize);
+
+                if (sampleSize < 0)
+                {
+                    AMediaCodec_queueInputBuffer (decoder.codec, inputIndex, 0, 0, 0,
+                                                  AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    inputEOS = true;
+                }
+                else
+                {
+                    const auto timestamp = AMediaExtractor_getSampleTime (extractor.extractor);
+                    AMediaCodec_queueInputBuffer (decoder.codec, inputIndex, 0,
+                                                  static_cast<size_t> (sampleSize),
+                                                  timestamp >= 0 ? timestamp : 0, 0);
+                    AMediaExtractor_advance (extractor.extractor);
+                }
+
+                progressed = true;
+            }
+        }
+
+        AMediaCodecBufferInfo info {};
+        const auto outputIndex = AMediaCodec_dequeueOutputBuffer (decoder.codec, &info, progressed ? 0 : 10000);
+
+        if (outputIndex == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED)
+        {
+            if (auto* outputFormat = AMediaCodec_getOutputFormat (decoder.codec))
+            {
+                sampleRate = androidMediaFormatInt (outputFormat, AMEDIAFORMAT_KEY_SAMPLE_RATE, sampleRate);
+                numChannels = androidMediaFormatInt (outputFormat, AMEDIAFORMAT_KEY_CHANNEL_COUNT, numChannels);
+                pcmEncoding = androidMediaFormatInt (outputFormat, "pcm-encoding", pcmEncoding);
+                AMediaFormat_delete (outputFormat);
+            }
+
+            if (! ensureWriter())
+            {
+                if (error.isEmpty())
+                    error = "系统解码器没有给出采样率和声道数。"_u8;
+
+                break;
+            }
+
+            idleCount = 0;
+        }
+        else if (outputIndex >= 0)
+        {
+            idleCount = 0;
+
+            if (! ensureWriter())
+            {
+                if (error.isEmpty())
+                    error = "系统解码器没有给出采样率和声道数。"_u8;
+
+                AMediaCodec_releaseOutputBuffer (decoder.codec, static_cast<size_t> (outputIndex), false);
+                break;
+            }
+
+            if (info.size > 0)
+            {
+                size_t outSize = 0;
+                auto* outBuf = AMediaCodec_getOutputBuffer (decoder.codec, static_cast<size_t> (outputIndex), &outSize);
+
+                if (outBuf == nullptr)
+                {
+                    error = "拿不到解码出来的音频缓冲。"_u8;
+                    AMediaCodec_releaseOutputBuffer (decoder.codec, static_cast<size_t> (outputIndex), false);
+                    break;
+                }
+
+                const auto bytesPerSample = pcmEncoding == 4 ? 4 : (pcmEncoding == 3 ? 1 : 2);
+                const auto frames = static_cast<int> (info.size / (bytesPerSample * static_cast<size_t> (numChannels)));
+
+                if (frames > 0)
+                {
+                    block.setSize (numChannels, frames, false, false, true);
+
+                    for (int i = 0; i < frames; ++i)
+                    {
+                        for (int ch = 0; ch < numChannels; ++ch)
+                        {
+                            const auto sampleIndex = static_cast<size_t> (i * numChannels + ch);
+                            float value = 0.0f;
+
+                            if (pcmEncoding == 4)
+                                value = reinterpret_cast<const float*> (outBuf)[sampleIndex];
+                            else if (pcmEncoding == 3)
+                                value = (static_cast<int> (outBuf[sampleIndex]) - 128) / 128.0f;
+                            else
+                                value = static_cast<float> (static_cast<int16_t> (outBuf[sampleIndex * 2]
+                                                                                   | (outBuf[sampleIndex * 2 + 1] << 8)))
+                                          / 32768.0f;
+
+                            block.getWritePointer (ch)[i] = value;
+                        }
+                    }
+
+                    if (! writer->writeFromFloatArrays (block.getArrayOfReadPointers(), numChannels, frames))
+                    {
+                        error = "写临时 wav 的时候失败了。"_u8;
+                        AMediaCodec_releaseOutputBuffer (decoder.codec, static_cast<size_t> (outputIndex), false);
+                        break;
+                    }
+
+                    framesWritten += frames;
+                }
+            }
+
+            AMediaCodec_releaseOutputBuffer (decoder.codec, static_cast<size_t> (outputIndex), false);
+
+            if ((info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0)
+                outputEOS = true;
+        }
+        else if (outputIndex == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
+        {
+            if (++idleCount > 2000)
+            {
+                error = "系统解码器等不到输出，超时了。"_u8;
+                break;
+            }
+        }
+    }
+
+    writer.reset();   // flushes the sample counts into the header and closes the stream
+
+    if (error.isNotEmpty() || cancel.load() || framesWritten == 0 || ! out.existsAsFile())
+    {
+        if (error.isEmpty() && ! cancel.load())
+            error = "这个文件里没有解出任何音频。"_u8;
+
+        out.deleteFile();
+        return {};
+    }
+
+    return out;
+}
+#else
+juce::File decodeWithAndroidMediaCodec (const juce::File&, juce::String&, const std::atomic<bool>&)
+{
+    return {};
+}
+#endif
 
 #if JUCE_WINDOWS
 /** Releases whatever Media Foundation handed back, so the decode below needs no Release calls. */
@@ -523,6 +876,225 @@ juce::String encodeWithMediaFoundation (const float* const*, int, int, double, c
 }
 #endif
 
+#if JUCE_ANDROID
+/*  Android ships an AAC encoder in every device and an MP4 muxer in the NDK, so M4A saving
+    costs nothing extra: MediaCodec turns the take into AAC-LC and AMediaMuxer wraps it. */
+juce::String encodeWithAndroidMediaCodec (const float* const* channelData, int numChannels,
+                                          int numFrames, double sampleRate, const juce::File& dest)
+{
+    if (numChannels <= 0 || numChannels > 2 || numFrames <= 0 || sampleRate <= 0.0)
+        return "这段录音没法写成 M4A。"_u8;
+
+    const auto fd = ::open (dest.getFullPathName().toRawUTF8(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+
+    if (fd < 0)
+        return "写不出这个文件：\n"_u8 + dest.getFullPathName();
+
+    AMediaCodec* encoder = nullptr;
+    bool encoderStarted = false;
+    AMediaMuxer* muxer = nullptr;
+    bool muxerStarted = false;
+
+    auto cleanup = [&]
+    {
+        if (encoder != nullptr)
+        {
+            if (encoderStarted)
+                AMediaCodec_stop (encoder);
+
+            AMediaCodec_delete (encoder);
+            encoder = nullptr;
+        }
+
+        if (muxer != nullptr)
+        {
+            if (muxerStarted)
+                AMediaMuxer_stop (muxer);
+
+            AMediaMuxer_delete (muxer);
+            muxer = nullptr;
+        }
+
+        if (fd >= 0)
+            ::close (fd);
+    };
+
+    auto fail = [&] (const juce::String& message) -> juce::String
+    {
+        cleanup();
+        dest.deleteFile();
+        return message;
+    };
+
+    muxer = AMediaMuxer_new (fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
+
+    if (muxer == nullptr)
+        return fail ("系统封装器启动不了，写不出 M4A。"_u8);
+
+    encoder = AMediaCodec_createEncoderByType ("audio/mp4a-latm");
+
+    if (encoder == nullptr)
+        return fail ("这个设备没有 AAC 编码器，写不了 M4A。"_u8);
+
+    auto* format = AMediaFormat_new();
+    AMediaFormat_setString (format, AMEDIAFORMAT_KEY_MIME, "audio/mp4a-latm");
+    AMediaFormat_setInt32 (format, AMEDIAFORMAT_KEY_AAC_PROFILE, 2);   // AACObjectLC
+    AMediaFormat_setInt32 (format, AMEDIAFORMAT_KEY_SAMPLE_RATE, juce::roundToInt (sampleRate));
+    AMediaFormat_setInt32 (format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, numChannels);
+    AMediaFormat_setInt32 (format, AMEDIAFORMAT_KEY_BIT_RATE, numChannels > 1 ? 160000 : 96000);
+    AMediaFormat_setInt32 (format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, 16384);
+
+    const auto configStatus = AMediaCodec_configure (encoder, format, nullptr, nullptr,
+                                                     AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
+    AMediaFormat_delete (format);
+
+    if (configStatus != AMEDIA_OK)
+        return fail ("AAC 编码器不接受这些参数（"_u8 + juce::String (static_cast<int> (configStatus)) + "）。"_u8);
+
+    if (const auto startStatus = AMediaCodec_start (encoder); startStatus != AMEDIA_OK)
+        return fail ("AAC 编码器启动不了（"_u8 + juce::String (static_cast<int> (startStatus)) + "）。"_u8);
+
+    encoderStarted = true;
+
+    const auto bytesPerFrame = static_cast<size_t> (numChannels) * sizeof (int16_t);
+    int64 framesFed = 0;
+    bool eosQueued = false, outputDone = false;
+    ssize_t trackIndex = -1;
+    int idle = 0;
+    juce::String error;
+
+    while (! outputDone && error.isEmpty())
+    {
+        bool moved = false;
+
+        if (! eosQueued)
+        {
+            const auto inIndex = AMediaCodec_dequeueInputBuffer (encoder, 0);
+
+            if (inIndex >= 0)
+            {
+                size_t inSize = 0;
+                auto* inBuf = AMediaCodec_getInputBuffer (encoder, static_cast<size_t> (inIndex), &inSize);
+
+                if (inBuf == nullptr)
+                {
+                    error = "拿不到 AAC 编码器的输入缓冲。"_u8;
+                    break;
+                }
+
+                const auto maxFrames = static_cast<int> (inSize / bytesPerFrame);
+                const auto left = static_cast<int> (jmin (static_cast<int64> (numFrames) - framesFed,
+                                                          static_cast<int64> (numFrames)));
+                const auto frames = left > 0 && maxFrames > 0 ? juce::jmin (maxFrames, left) : 0;
+
+                if (frames > 0)
+                {
+                    auto* out = reinterpret_cast<int16_t*> (inBuf);
+
+                    for (int i = 0; i < frames; ++i)
+                    {
+                        for (int c = 0; c < numChannels; ++c)
+                        {
+                            const auto sample = juce::jlimit (-1.0f, 1.0f, channelData[c][framesFed + i]);
+                            out[static_cast<size_t> (i) * static_cast<size_t> (numChannels)
+                                + static_cast<size_t> (c)]
+                                = static_cast<int16_t> (sample * 32767.0f);
+                        }
+                    }
+
+                    const auto pts = static_cast<int64> (std::llround (static_cast<double> (framesFed) * 1000000.0 / sampleRate));
+                    AMediaCodec_queueInputBuffer (encoder, static_cast<size_t> (inIndex), 0,
+                                                  static_cast<size_t> (frames) * bytesPerFrame,
+                                                  pts, 0);
+                    framesFed += frames;
+                }
+                else
+                {
+                    const auto pts = static_cast<int64> (std::llround (static_cast<double> (framesFed) * 1000000.0 / sampleRate));
+                    AMediaCodec_queueInputBuffer (encoder, static_cast<size_t> (inIndex), 0, 0, pts,
+                                                  AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    eosQueued = true;
+                }
+
+                moved = true;
+            }
+        }
+
+        AMediaCodecBufferInfo info {};
+        const auto outIndex = AMediaCodec_dequeueOutputBuffer (encoder, &info, moved ? 0 : 10000);
+
+        if (outIndex == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED)
+        {
+            if (trackIndex < 0)
+            {
+                if (auto* outFormat = AMediaCodec_getOutputFormat (encoder))
+                {
+                    trackIndex = AMediaMuxer_addTrack (muxer, outFormat);
+                    AMediaFormat_delete (outFormat);
+                }
+
+                if (trackIndex < 0 || AMediaMuxer_start (muxer) != AMEDIA_OK)
+                {
+                    error = "M4A 封装器启动不了。"_u8;
+                    break;
+                }
+
+                muxerStarted = true;
+            }
+        }
+        else if (outIndex >= 0)
+        {
+            idle = 0;
+
+            if (info.size > 0 && (info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) == 0)
+            {
+                if (! muxerStarted || trackIndex < 0)
+                {
+                    error = "AAC 编码器还没给出轨道就开始出数据了。"_u8;
+                    AMediaCodec_releaseOutputBuffer (encoder, static_cast<size_t> (outIndex), false);
+                    break;
+                }
+
+                size_t outSize = 0;
+                auto* outBuf = AMediaCodec_getOutputBuffer (encoder, static_cast<size_t> (outIndex), &outSize);
+
+                if (outBuf == nullptr
+                    || AMediaMuxer_writeSampleData (muxer, static_cast<size_t> (trackIndex),
+                                                    outBuf + info.offset, &info) != AMEDIA_OK)
+                {
+                    error = "写 M4A 容器的时候失败了。"_u8;
+                    AMediaCodec_releaseOutputBuffer (encoder, static_cast<size_t> (outIndex), false);
+                    break;
+                }
+            }
+
+            AMediaCodec_releaseOutputBuffer (encoder, static_cast<size_t> (outIndex), false);
+
+            if ((info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0)
+                outputDone = true;
+        }
+        else if (outIndex == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
+        {
+            if (++idle > 4000)
+            {
+                error = "AAC 编码器等不到输出，超时了。"_u8;
+                break;
+            }
+        }
+    }
+
+    cleanup();
+
+    if (error.isNotEmpty() || ! dest.existsAsFile() || dest.getSize() == 0)
+    {
+        dest.deleteFile();
+        return error.isNotEmpty() ? error : "AAC 编码没有写出任何数据。"_u8;
+    }
+
+    return {};
+}
+#endif
+
 /*  What goes to disk is what the document holds, in as many channels as it was made with. The
     lossless containers get 24 bits, because a recording that has to survive being looked at
     again on a spectrogram cannot stop at the -96 dB a 16-bit file bottoms out at. */
@@ -533,10 +1105,16 @@ juce::String writeRecording (const float* const* channelData, int numChannels, i
     const auto extension = dest.getFileExtension().toLowerCase();
 
     if (extension == ".aac")
-        return "Windows 的 AAC 编码器只把它写进 MP4 容器，请把扩展名改成 .m4a。"_u8;
+        return "AAC 只写进 MP4 容器，请把扩展名改成 .m4a。"_u8;
 
     if (extension == ".m4a")
+    {
+       #if JUCE_ANDROID
+        return encodeWithAndroidMediaCodec (channelData, numChannels, numFrames, sampleRate, dest);
+       #else
         return encodeWithMediaFoundation (channelData, numChannels, numFrames, sampleRate, dest);
+       #endif
+    }
 
     auto* format = formats.findFormatForFileExtension (extension.substring (1));
 
@@ -667,6 +1245,19 @@ juce::String writeMonoCopy (const juce::File& source, const juce::File& dest,
 
 juce::String audioFileWildcard()
 {
+   #if JUCE_ANDROID
+    /*  安卓上只列出真能解的音频格式：视频（mp4/wmv/asf…）、wma/wv/ape 这些没有系统解码器
+        或本来就不是音频的扩展名不放进选择器。 */
+    static const char* const supported[] = { "wav", "aif", "aiff", "flac", "mp3",
+                                             "ogg", "opus", "m4a", "aac", "ape" };
+
+    juce::StringArray patterns;
+
+    for (auto* extension : supported)
+        patterns.add ("*."_u8 + extension);
+
+    return patterns.joinIntoString (";");
+   #else
     static const char* const builtIn[] = { "wav", "aif", "aiff", "flac", "mp3", "ogg", "opus" };
 
     juce::StringArray patterns;
@@ -684,6 +1275,7 @@ juce::String audioFileWildcard()
         patterns.add ("*."_u8 + extension);
 
     return patterns.joinIntoString (";");
+   #endif
 }
 
 //==============================================================================
@@ -762,9 +1354,7 @@ AnalysisEngine::AnalysisEngine()
 {
     lifetime = std::make_shared<Lifetime>();
     formatManager.registerBasicFormats();
-#if ! JUCE_ANDROID
     formatManager.registerFormat (new MacApeFormat(), true);
-#endif
     formatManager.registerFormat (new OggOpusFormat(), false);
     readAhead.startThread (juce::Thread::Priority::normal);
 
@@ -787,7 +1377,12 @@ AnalysisEngine::~AnalysisEngine()
 
 void AnalysisEngine::initialiseDevices()
 {
-    deviceManager.initialiseWithDefaultDevices (2, 2);
+    initialiseDevices (2, 2);
+}
+
+void AnalysisEngine::initialiseDevices (int numInputChannels, int numOutputChannels)
+{
+    deviceManager.initialiseWithDefaultDevices (numInputChannels, numOutputChannels);
     deviceManager.addAudioCallback (this);
 
     /*  The capture list the toolbar shows comes from the device types, and those only exist once
@@ -829,6 +1424,41 @@ struct AnalysisEngine::DeviceLoader  : juce::ThreadWithProgressWindow
 private:
     AnalysisEngine& engine;
 };
+
+void AnalysisEngine::enableInputDevice()
+{
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        if (device->getActiveInputChannels().countNumberOfSetBits() > 0)
+            return;
+
+    deviceManager.removeAudioCallback (this);
+    deviceManager.initialiseWithDefaultDevices (2, 2);
+
+    /*  Reopen with the capture source the user picked while the device was still output-only. */
+    if (preferredInputDeviceName.isNotEmpty())
+    {
+        if (preferredInputDeviceType.isNotEmpty()
+            && deviceManager.getCurrentAudioDeviceType() != preferredInputDeviceType)
+        {
+            for (auto* type : deviceManager.getAvailableDeviceTypes())
+                if (type->getTypeName() == preferredInputDeviceType)
+                {
+                    deviceManager.setCurrentAudioDeviceType (preferredInputDeviceType, true);
+                    break;
+                }
+        }
+
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject();
+            type != nullptr && type->getDeviceNames (true).contains (preferredInputDeviceName))
+        {
+            auto setup = deviceManager.getAudioDeviceSetup();
+            setup.inputDeviceName = preferredInputDeviceName;
+            deviceManager.setAudioDeviceSetup (setup, true);
+        }
+    }
+
+    deviceManager.addAudioCallback (this);
+}
 
 void AnalysisEngine::initialiseDevicesAsync()
 {
@@ -1876,13 +2506,20 @@ void AnalysisEngine::startExternalDecode (const juce::File& requestedFile)
 
     decodePool.addJob ([this, guard, requestedFile, requestId]
     {
-        juce::String mfError, ffmpegError;
-        auto decoded = decodeWithMediaFoundation (requestedFile, mfError, decodeCancel);
+        juce::String primaryError, secondaryError;
+        juce::File decoded;
+
+       #if JUCE_ANDROID
+        decoded = decodeWithAndroidMediaCodec (requestedFile, primaryError, decodeCancel);
+       #else
+        decoded = decodeWithMediaFoundation (requestedFile, primaryError, decodeCancel);
 
         if (! decoded.existsAsFile())
-            decoded = decodeWithFFmpeg (requestedFile, ffmpegError, decodeCancel);
+            decoded = decodeWithFFmpeg (requestedFile, secondaryError, decodeCancel);
+       #endif
 
-        juce::MessageManager::callAsync ([this, guard, requestedFile, decoded, mfError, ffmpegError, requestId]
+        juce::MessageManager::callAsync ([this, guard, requestedFile, decoded,
+                                          primaryError, secondaryError, requestId]
         {
             // Dropped when the engine has gone or a newer open took the slot.
             if (! guard->alive.load() || requestId != loadRequestId.load())
@@ -1896,13 +2533,20 @@ void AnalysisEngine::startExternalDecode (const juce::File& requestedFile)
             {
                 if (fileLoadFailed)
                 {
+                   #if JUCE_ANDROID
+                    juce::String message = "解不开这个文件：\n"_u8 + requestedFile.getFileName();
+
+                    if (primaryError.isNotEmpty())
+                        message += "\n"_u8 + primaryError;
+                   #else
                     juce::String message = "这台电脑解不开这个文件：\n"_u8 + requestedFile.getFileName();
 
-                    if (mfError.isNotEmpty())
-                        message += "\nMedia Foundation："_u8 + mfError;
+                    if (primaryError.isNotEmpty())
+                        message += "\nMedia Foundation："_u8 + primaryError;
 
-                    if (ffmpegError.isNotEmpty())
-                        message += "\nffmpeg："_u8 + ffmpegError;
+                    if (secondaryError.isNotEmpty())
+                        message += "\nffmpeg："_u8 + secondaryError;
+                   #endif
 
                     if (decoded.existsAsFile())
                         message += "\n解码出来的临时文件仍然读不出来。"_u8;
@@ -1942,6 +2586,14 @@ bool AnalysisEngine::loadFile (const juce::File& requestedFile, juce::String& er
     loadingFile.store (true);
 
     std::unique_ptr<juce::AudioFormatReader> probe (formatManager.createReaderFor (requestedFile));
+
+    /*  A staged provider file may have no usable name, so it arrives as .bin; let the
+        registered readers look at the bytes instead of trusting the extension. */
+    if (probe == nullptr && requestedFile.getFileExtension().equalsIgnoreCase (".bin"))
+    {
+        if (auto in = requestedFile.createInputStream())
+            probe.reset (formatManager.createReaderFor (std::move (in)));
+    }
 
     if (probe != nullptr)
     {
@@ -3297,10 +3949,44 @@ std::vector<AnalysisEngine::InputDeviceInfo> AnalysisEngine::getInputDevices()
 {
     std::vector<InputDeviceInfo> devices;
 
+   #if JUCE_ANDROID
+    /*  Android 的 AudioManager.getDevices(INPUTS) 会把通话、remote submix、FM tuner 这些
+        不是麦克风的 source 也列出来，内置麦克风还可能同名出现两条（不同 device id）。手机上只
+        留真正的采集设备并按名字去重；蓝牙 telephony 耳机本身是可用麦克风，不能按 " telephony" 后缀误杀。 */
+    const auto isNotAMicrophone = [] (const juce::String& name)
+    {
+        static const char* const unwanted[] =
+        {
+            " remote submix", " echo reference", " FM tuner", " TV tuner",
+            " BLE broadcast", " BLE speaker", " built-in speaker", " built-in speaker safe",
+            " built-in earphone speaker", " wired headphones", " HDMI",
+            " HDMI audio return channel", " HDMI eARC", " DOCK", " FM"
+        };
+
+        for (auto* suffix : unwanted)
+            if (name.endsWithIgnoreCase (juce::String::fromUTF8 (suffix)))
+                return true;
+
+        return name.endsWithIgnoreCase (" telephony")
+                 && ! name.containsIgnoreCase ("Bluetooth device typically used for telephony");
+    };
+
+    juce::StringArray seen;
+   #endif
+
     for (auto* type : deviceManager.getAvailableDeviceTypes())
     {
         for (const auto& name : type->getDeviceNames (true))
+        {
+           #if JUCE_ANDROID
+            if (isNotAMicrophone (name) || seen.contains (name))
+                continue;
+
+            seen.add (name);
+           #endif
+
             devices.push_back ({ name, type->getTypeName(), type->getTypeName() + " – "_u8 + name });
+        }
     }
 
     return devices;
@@ -3311,11 +3997,33 @@ AnalysisEngine::InputDeviceInfo AnalysisEngine::getCurrentInputDevice()
     juce::AudioDeviceManager::AudioDeviceSetup setup;
     deviceManager.getAudioDeviceSetup (setup);
 
+   #if JUCE_ANDROID
+    const auto inputOpen = deviceManager.getCurrentAudioDevice() != nullptr
+                            && deviceManager.getCurrentAudioDevice()->getActiveInputChannels().countNumberOfSetBits() > 0;
+
+    if (! inputOpen && preferredInputDeviceName.isNotEmpty())
+        return { preferredInputDeviceName,
+                 preferredInputDeviceType.isNotEmpty() ? preferredInputDeviceType
+                                                       : deviceManager.getCurrentAudioDeviceType(),
+                 {} };
+   #endif
+
     return { setup.inputDeviceName, deviceManager.getCurrentAudioDeviceType(), {} };
 }
 
 juce::String AnalysisEngine::setInputDevice (const juce::String& typeName, const juce::String& deviceName)
 {
+   #if JUCE_ANDROID
+    preferredInputDeviceType = typeName;
+    preferredInputDeviceName = deviceName;
+
+    /*  Before the microphone permission is granted the device is opened output-only; remember the
+        choice and let enableInputDevice() apply it when the input is opened. */
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        if (device->getActiveInputChannels().countNumberOfSetBits() == 0)
+            return {};
+   #endif
+
     /*  Names are only unique inside one device type, so a capture device that lives under WASAPI
         while the speakers run on DirectSound needs the type moved first. The type switch reopens
         with that type's own defaults, which is why the output name is carried over afterwards. */

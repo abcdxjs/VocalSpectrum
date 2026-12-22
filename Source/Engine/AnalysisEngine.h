@@ -69,6 +69,10 @@ public:
     ~AnalysisEngine() override;
 
     void initialiseDevices();
+    void initialiseDevices (int numInputChannels, int numOutputChannels);
+
+    /** Re-opens the device with input channels once microphone permission has been granted. */
+    void enableInputDevice();
 
     /** Opens the device on a worker thread under a "Loading..." window. Enumerating the drivers
         and starting the first stream costs seconds, and seconds spent on the message thread are
@@ -398,6 +402,10 @@ private:
     juce::File analysisFilePath;
 
     juce::AudioDeviceManager deviceManager;
+
+    /** Android keeps the chosen capture source across the output-only -> input-open restart: the
+        input is only opened once the microphone permission has been granted. */
+    juce::String preferredInputDeviceType, preferredInputDeviceName;
 
     /** The "Loading..." window and the thread underneath it. It drops itself once the device is
         open, so the engine only ever holds it while a load is in flight. */

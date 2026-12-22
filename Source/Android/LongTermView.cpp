@@ -13,8 +13,12 @@ juce::Rectangle<float> LongTermView::getPlotArea() const
 {
     auto b = getLocalBounds().toFloat();
 
-    return b.withTrimmedBottom (static_cast<float> (timeAxisHeight))
-            .withTrimmedLeft (static_cast<float> (freqAxisWidth));
+    b = b.withTrimmedBottom (static_cast<float> (timeAxisHeight));
+
+    if (showFrequencyScale)
+        b = b.withTrimmedLeft (static_cast<float> (freqAxisWidth));
+
+    return b;
 }
 
 void LongTermView::setVisibleSeconds (double seconds)
@@ -35,6 +39,21 @@ void LongTermView::fitWindowToDocument()
     visibleSeconds = duration <= shortVisibleSeconds ? shortVisibleSeconds : defaultVisibleSeconds;
     viewOriginSeconds = 0.0;
     lastRenderedBounds = {};
+    renderCache = {};
+    lastRenderedVersion = 0;
+    lastSeenVersion = 0;
+    lastSeenPosition = -1.0;
+    repaint();
+}
+
+void LongTermView::followCursor()
+{
+    auto duration = analysisEngine.getDurationSeconds();
+    auto cursor = analysisEngine.getPositionSeconds();
+
+    viewOriginSeconds = juce::jlimit (0.0, juce::jmax (0.0, duration - visibleSeconds),
+                                      cursor - visibleSeconds * 0.5);
+    lastRenderedBounds = {};
     repaint();
 }
 
@@ -48,6 +67,35 @@ void LongTermView::timerCallback()
         fitWindowToDocument();
     }
 
+    /*  录音时最新的列始终贴着窗口右边缘：刚开始录时从左边开始，录满一窗再往后卷。 */
+    if (analysisEngine.isLive())
+    {
+        double liveEnd = 0.0;
+
+        {
+            const juce::ScopedLock sl (analysisEngine.getDataLock());
+            liveEnd = analysisEngine.getActiveData().getEndTime();
+        }
+
+        if (liveEnd > viewOriginSeconds + visibleSeconds)
+        {
+            viewOriginSeconds = juce::jmax (0.0, liveEnd - visibleSeconds);
+            lastRenderedBounds = {};
+        }
+    }
+
+    /*  播放时播放头跑出可视时间窗，就把窗挪到它居中——和桌面版一样，暂停时不动用户拖到的位置。 */
+    auto position = analysisEngine.getPositionSeconds();
+
+    if (analysisEngine.isTransportPlaying())
+    {
+        if (position < viewOriginSeconds || position > viewOriginSeconds + visibleSeconds)
+        {
+            followCursor();
+            position = analysisEngine.getPositionSeconds();
+        }
+    }
+
     /*  The picture is a cache keyed on the data version, so a tick only has to ask whether the
         columns moved on (analysis running) or the playhead did. */
     juce::uint64 version = 0;
@@ -56,8 +104,6 @@ void LongTermView::timerCallback()
         const juce::ScopedLock sl (analysisEngine.getDataLock());
         version = analysisEngine.getActiveData().getVersion();
     }
-
-    auto position = analysisEngine.getPositionSeconds();
 
     if (version != lastSeenVersion || position != lastSeenPosition)
     {
@@ -210,8 +256,9 @@ void LongTermView::paint (juce::Graphics& g)
         g.drawVerticalLine (static_cast<int> (x), plot.getY(), plot.getBottom());
     }
 
-    drawFrequencyAxis (g, bounds.withWidth (static_cast<float> (freqAxisWidth))
-                                 .withTrimmedBottom (static_cast<float> (timeAxisHeight)), plot);
+    if (showFrequencyScale)
+        drawFrequencyAxis (g, bounds.withWidth (static_cast<float> (freqAxisWidth))
+                                    .withTrimmedBottom (static_cast<float> (timeAxisHeight)), plot);
 
     drawTimeAxis (g, juce::Rectangle<float> (plot.getX(), plot.getBottom(), plot.getWidth(),
                                              static_cast<float> (timeAxisHeight)));
@@ -294,7 +341,10 @@ void LongTermView::drawTimeAxis (juce::Graphics& g, juce::Rectangle<float> area)
                                        static_cast<int> (std::lround (std::fmod (t, 1.0) * 100.0)))
             : juce::String::formatted ("%d:%02d", minutes, seconds);
 
-        g.drawText (label, juce::Rectangle<float> (x - 30.0f, area.getY() + 4.0f, 60.0f, 16.0f),
+        /*  末尾的刻度就在窗格右边缘，文字居中会有一半被右边的瞬时图裁掉；把标签框往里收。 */
+        auto labelRight = juce::jmin (x + 30.0f, area.getRight() - 2.0f);
+
+        g.drawText (label, juce::Rectangle<float> (labelRight - 60.0f, area.getY() + 4.0f, 60.0f, 16.0f),
                     juce::Justification::centred, false);
     }
 }
@@ -308,12 +358,12 @@ void LongTermView::drawFrequencyAxis (juce::Graphics& g, juce::Rectangle<float> 
     g.fillRect (area);
 
     g.setColour (juce::Colours::white.withAlpha (0.85f));
-    g.setFont (12.0f);
-    g.drawText ("Hz", area.withHeight (18.0f).withTrimmedRight (4.0f),
+    g.setFont (9.5f);
+    g.drawText ("Hz", area.withHeight (13.0f).withTrimmedRight (2.5f),
                 juce::Justification::centredRight, false);
 
     auto lastY = 1.0e9;
-    auto rowHeight = 15.0f;
+    auto rowHeight = 12.0f;
 
     for (auto decade = 10.0; decade <= 100000.0; decade *= 10.0)
     {
@@ -326,15 +376,15 @@ void LongTermView::drawFrequencyAxis (juce::Graphics& g, juce::Rectangle<float> 
 
             auto y = plot.getY() + static_cast<float> (scale.frequencyToY (hz, plot.getHeight()));
 
-            if (y < plot.getY() + 18.0f || lastY - y < rowHeight)
+            if (y < plot.getY() + 14.0f || lastY - y < rowHeight)
                 continue;
 
             lastY = y;
 
             g.drawText (juce::String (static_cast<int> (hz)),
-                        area.withY (y - rowHeight * 0.5f).withHeight (rowHeight).withTrimmedRight (5.0f),
+                        area.withY (y - rowHeight * 0.5f).withHeight (rowHeight).withTrimmedRight (2.5f),
                         juce::Justification::centredRight, false);
-            g.drawLine (area.getRight() - 4.0f, y, area.getRight(), y, 1.0f);
+            g.drawLine (area.getRight() - 2.5f, y, area.getRight(), y, 1.0f);
         }
     }
 }

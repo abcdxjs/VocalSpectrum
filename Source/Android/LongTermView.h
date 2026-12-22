@@ -28,11 +28,33 @@ public:
     double getVisibleSeconds() const   { return visibleSeconds; }
     double getViewOriginSeconds() const   { return viewOriginSeconds; }
 
+    /** 把时间窗挪到播放头居中：回到开头/跳到结尾时用，和桌面版 followCursor 一致。 */
+    void followCursor();
+
+    /** 新建录音/换文档时回到默认时间窗。 */
+    void resetForNewDocument()   { fitWindowToDocument(); }
+
+    /** 色标/亮度/对比度变了：列图缓存里存的是旧颜色，作废后重画。 */
+    void refreshColours()        { lastRenderedBounds = {}; repaint(); }
+
+    /** "界面"菜单里的"频率刻度"开关：隐藏时绘图区向左铺满。 */
+    void setShowFrequencyScale (bool show)
+    {
+        if (showFrequencyScale != show)
+        {
+            showFrequencyScale = show;
+            lastRenderedBounds = {};
+            repaint();
+        }
+    }
+
+    bool isShowingFrequencyScale() const   { return showFrequencyScale; }
+
     static constexpr double defaultVisibleSeconds = 10.0;
     static constexpr double shortVisibleSeconds = 5.0;
 
     static constexpr int timeAxisHeight = 24;
-    static constexpr int freqAxisWidth = 46;
+    static constexpr int freqAxisWidth = 27;
 
 private:
     void timerCallback() override;
@@ -52,6 +74,7 @@ private:
 
     double visibleSeconds = defaultVisibleSeconds;
     double viewOriginSeconds = 0.0;
+    bool showFrequencyScale = true;
     juce::File shownFile;
 
     struct TouchPoint { int source = -1; float x = 0.0f; float y = 0.0f; };

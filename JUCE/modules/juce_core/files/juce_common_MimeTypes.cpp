@@ -383,8 +383,6 @@ private:
         { "mp3",      "audio/mpeg" },
         { "mp3",      "audio/mpeg3" },
         { "mp3",      "audio/x-mpeg-3" },
-        { "mp3",      "video/mpeg" },
-        { "mp3",      "video/x-mpeg" },
         { "mpa",      "audio/mpeg" },
         { "mpa",      "video/mpeg" },
         { "mpc",      "application/x-project" },

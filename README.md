@@ -1,10 +1,11 @@
 # VocalSpectrum
 
-A voice-analysis workbench for Windows, written in C++ on [JUCE](https://juce.com) 9. It
+A voice-analysis workbench for Windows and Android, written in C++ on [JUCE](https://juce.com) 9. It
 reimplements the core of what [VoceVista](https://www.sygyt.com) does for singing and speech
 analysis: a scrolling long-term spectrogram with a pitch trace over it, an instantaneous spectrum
 panel, a piano keyboard that plays tones, region markers, playback band-pass filters, recording, and
-image export.
+image export. The Windows build is the full workbench; the Android build keeps the viewing,
+playback, recording, touch panning/pinching and screenshot export for a landscape phone screen.
 
 VocalSpectrum is an independent project. It is not affiliated with, endorsed by, or derived from
 VoceVista's source code or its binary — the reference for it is VoceVista's behaviour, its
@@ -26,6 +27,7 @@ Sygyt Software: <https://www.sygyt.com>.
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Configuration file](#configuration-file)
 - [Languages](#languages)
+- [The Android app](#the-android-app)
 - [Building from source](#building-from-source)
 - [Repository layout](#repository-layout)
 - [Verifying a change](#verifying-a-change)
@@ -119,10 +121,17 @@ tracked fundamental, and the panel on the right is the spectrum of the frame the
 
 | Route | Extensions | Notes |
 |---|---|---|
-| JUCE built-in decoders | `wav` `aif` `aiff` `flac` `mp3` `ogg` `opus` | Compiled in; Vorbis and Opus in Ogg both work, including Opus in `.mka`. |
-| Windows Media Foundation | `m4a` `aac` `mp4` `wma` `wmv` `asf` | Ships with Windows; no extra DLL. |
-| Monkey's Audio's own library | `ape` | `ThirdParty/MACDll/MACDll64.dll`, loaded at run time from the executable's folder and copied there by the build. BSD-3, see `ThirdParty/MACDll/LICENSE.txt`. |
-| External `ffmpeg.exe` (optional) | `wv` `tta` `mpc` `tak` `ofr` `ofs` `la` `shn` `dsf` `dff` `mlp` `truehd`, and anything else a built-in reader refuses | Decoded to a temporary WAV through a pipe. `ffmpeg.exe` is looked for on `PATH`; if it is missing the app says so and names the formats that need it. |
+| JUCE built-in decoders | `wav` `aif` `aiff` `flac` `mp3` `ogg` `opus` | Compiled in on both Windows and Android; Vorbis and Opus in Ogg both work, including Opus in `.mka` on Windows. |
+| Windows Media Foundation | `m4a` `aac` `mp4` `wma` `wmv` `asf` | Windows only; ships with the OS, no extra DLL. |
+| Android MediaCodec | `m4a` `aac` `mp4` (decode), `m4a` AAC-LC (encode) | Android only; decoded to a cached float WAV through the NDK `libmediandk`. Saving a recording as M4A encodes AAC-LC with MediaCodec and muxes MP4 with `AMediaMuxer`; no extra library. |
+| Monkey's Audio's own library | `ape` | Windows loads `ThirdParty/MACDll/MACDll64.dll` at run time; Android compiles the official SDK 13.72 MACLib sources from `ThirdParty/MACLib` straight into the app. BSD-3, see `ThirdParty/MACLib/License.txt`. 16- and 24-bit APE are converted. |
+| External `ffmpeg.exe` (optional) | `wv` `tta` `mpc` `tak` `ofr` `ofs` `la` `shn` `dsf` `dff` `mlp` `truehd`, and anything else a built-in reader refuses | Windows only. Decoded to a temporary WAV through a pipe. `ffmpeg.exe` is looked for on `PATH`; if it is missing the app says so and names the formats that need it. |
+
+The Android file picker is restricted to `wav` `aif` `aiff` `flac` `mp3` `ogg` `opus` `m4a` `aac`
+`ape`; video containers (`mp4`, `wmv`, `asf`) and formats with no Android decoder (`wma`, `wv`, ...)
+are shown greyed out and rejected if picked. Recordings can be saved as WAV, FLAC or M4A on both
+platforms; FLAC and WAV use JUCE's built-in writers, M4A uses Media Foundation on Windows and
+MediaCodec + `AMediaMuxer` on Android.
 
 ## How the analysis works
 
@@ -191,6 +200,12 @@ drops whatever the page holds.
 The pitch line's colour uses the Windows colour dialog. The language and the session checkbox are the
 two items that describe a *later* run: they are written on commit but read at the next start.
 
+On Android the settings panel is an overlay with only two of these groups — **Frequency scale** and
+**Interface** (pane width, level range, orientation, pitch-line visibility/colour, language) — while
+the analyzer parameters and the profile stay on the shipped Singing defaults. The panel uses compact
+controls sized for the phone's landscape screen, and **OK** commits; the language choice is written to
+the app-private `settings.ini` and takes effect on the next start.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -227,7 +242,9 @@ swallows the latter before the program can see it.
 
 `settings.ini` sits beside the executable and only ever holds what was changed; anything missing keeps
 its built-in default. A value that does not parse is rejected by the same range checks the settings
-page uses, rather than being clamped into a half-working setting.
+page uses, rather than being clamped into a half-working setting. On Android the same file lives in
+the app's private data directory (there is no writable folder beside the APK), and the Android
+settings panel writes the frequency-scale, layout, pitch-line, export and language keys to it.
 
 ```
 language=en
@@ -244,6 +261,8 @@ display.colourMap=1..3  display.viewMode=1|2
 display.pitchLineVisible=0|1  display.pitchLineColour=RRGGBB
 transport.loopPlayback=0|1
 export.scopeWholeWindow=0|1  export.views=1,2,3  export.revealFolder=0|1
+layout.showKeys=0|1  layout.showFrequencyScale=0|1
+layout.showIntensityScale=0|1  layout.showSpectrum=0|1
 ```
 
 ## Languages
@@ -262,9 +281,62 @@ unzipped copy has — is English. Chinese is chosen on the settings page's langu
 remembered from then on; 全部设为默认 deliberately leaves the language alone, because restoring it
 would swap the interface of the *next* run in order to undo one number.
 
+## The Android app
+
+The Android build lives in `Source/Android` and is packaged by the Gradle shell in `Builds/Android`.
+It keeps the single-document model, locked to landscape so the long-term and instantaneous panes fit
+side by side:
+
+- **Layout, left to right**: compact piano keyboard (equal white-key bands, black-key tabs, note
+  names; tapping a key plays its reference tone), Hz column, long-term spectrogram (single-finger
+  pan, two-finger pinch-zoom, tap to seek, auto-follow during playback and recording), and the
+  instantaneous spectrum (vertical by default like Windows, with its pitch readout text in the
+  lower-left corner). The long-term view and the instantaneous view are drawn at native display
+  resolution.
+- **Top bar**: **文件** menu (Open file / New recording / Save file / Close file), the **界面** (View)
+  menu (checkboxes for piano keyboard, frequency scale, instantaneous spectrum pane and intensity
+  scale, plus Fit the whole file / Zoom timeline in / Zoom timeline out, matching the Windows View
+  menu and saved in `settings.ini`), **设置**, transport glyphs (go to start, play/pause, stop,
+  record, go to end, loop), a **recording input source** combo to the right of the transport buttons
+  (system default / built-in microphone / wired headset / USB / Bluetooth, enumerated once at program
+  start like the Windows toolbar picker; virtual sources, telephony/remote-submix/FM entries and
+  duplicate names are filtered out), **导出截图**, and **关于** at the far right (opens an in-app
+  centred About card with the version and development credits instead of a separate top-level
+  window). Recording is only enabled after **New recording** creates an empty recording document;
+  the first record press asks for the microphone runtime permission. The chosen source is remembered
+  until the app restarts and is applied when the microphone is opened.
+- **Opening files**: the system picker (SAF) is filtered to the supported audio extensions; any
+  content URI from a DocumentsProvider or MediaStore (including `content://media/...`) is copied to
+  app cache and opened. Long files show a centred topmost **Loading** overlay with a progress bar.
+- **Saving**: recordings save as WAV, FLAC or M4A through the system save dialog (SAF); the format is
+  chosen in a small menu before choosing the destination. Save/export confirmations show the written
+  file name.
+- **Volume / brightness**: the narrow upright dB bar on the right can be dragged up or down with one
+  finger to move the displayed level window (total dB span stays fixed).
+- **Settings**: the overlay panel has the two groups described above. Language follows the system
+  language until a language is chosen in the panel.
+- **Export screenshot**: the panel is a compact centred card (about a quarter of the screen area),
+  ordered top to bottom as export area, the three view checkboxes on one row, output file, and
+  buttons. Its options match the Windows export dialog — whole window or selected views (piano
+  keyboard / long-term / spectrum), file name, format PNG / JPG / BMP / WebP. Views hidden from the
+  **界面** (View) menu are greyed out and unticked, so they cannot be exported. Ticking a view puts
+  the same translucent blue overlay on that pane in the main window as on Windows; unticking it,
+  switching to **Entire window**, or closing the panel clears the tint. Images are rendered at the
+  display's native density and saved through SAF.
+- **Formats**: JUCE decoders (WAV/AIF/AIFF/FLAC/MP3/OGG/Opus), Android MediaCodec (M4A/AAC/MP4) and
+  official Monkey's Audio MACLib 13.72 (APE). Videos and unsupported formats are greyed out in the
+  picker.
+- **App icon**: generated from `Source/AppIcon.png` into adaptive and legacy mipmaps.
+- **ABIs**: both debug and release are 64-bit only — debug ships `arm64-v8a` and `x86_64` (emulator);
+  release ships `arm64-v8a` only. Native libraries are deflate-compressed in the APK.
+
+Build and emulator instructions, along with the pitfalls found while bringing it up, are in
+[docs/android-build.md](docs/android-build.md) (environment setup in
+[docs/android-setup.md](docs/android-setup.md)).
+
 ## Building from source
 
-Requirements:
+Requirements for the Windows build:
 
 - Windows 10 or later (the app uses WASAPI/ASIO through JUCE, Media Foundation, and the Win32 colour
   dialog).
@@ -297,6 +369,28 @@ cmake --build build --config Release
 
 That gives back `/GL` + `/LTCG` and an executable less than half the size.
 
+The Android build uses the same CMake project (`CMakeLists.txt` has an `ANDROID` branch that compiles
+`libjuce_jni.so` and links the vendored MACLib and NDK `mediandk`), plus the Gradle shell under
+`Builds/Android`. With Android SDK/NDK and JDK 17 installed as described in
+`docs/android-setup.md`:
+
+```bat
+Builds\Android\build-apk.bat
+```
+
+builds both ABIs, strips and copies the `.so` files, and runs `gradlew assembleDebug` to produce
+`Builds\Android\app\build\outputs\apk\debug\app-debug.apk` (about 14 MB with compressed native
+libraries). For a phone-only release build:
+
+```bat
+cd Builds\Android
+gradlew.bat assembleRelease
+```
+
+which produces `app/build/outputs/apk/release/app-release-unsigned.apk` (about 6.2 MB, `arm64-v8a`
+only; sign it with your own keystore before installing). The build script needs the VS2019
+environment for the host `juceaide` tool when configuring CMake; see `docs/android-build.md`.
+
 The published zip is that folder plus one more file: `release/settings.default.ini`, packed under
 the name `settings.ini` beside the executable. It holds a single line, `language=en`, so that a
 downloaded copy already has a settings file to edit — change it to `language=zh` and restart, and
@@ -319,10 +413,17 @@ Source/
                         filters, markers, export data; MacApeFormat; PianoTone
   UI/                   MainWindow + toolbar + menu bar, SpectrogramView, SpectrumView,
                         KeyboardView, SettingWindow, ExportWindow, UiScale (high-DPI)
+  Android/              AndroidMain, MainComponent, LongTermView, InstantSpectrumView,
+                        KeyboardView, LoadingOverlay, SettingsPanel, ExportPanel, AboutPanel,
+                        TransportButton
 JUCE/                   a JUCE 9 checkout; the build reads CMakeLists.txt, modules/ and extras/Build
-ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence
+ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence (Windows)
+ThirdParty/MACLib/      official Monkey's Audio SDK 13.72 MACLib/Shared sources and BSD-3 licence
+                        (compiled as a static library for Android)
+Builds/Android/         Gradle shell, manifest, launcher icons, build-apk.bat
 i18n/                   zh.txt, en.txt
-docs/                   the screenshot the two READMEs open with
+docs/                   README screenshot, android-setup.md, android-plan.md, android-handoff.md,
+                        android-build.md
 release/settings.default.ini
                         the settings.ini the published zip is packed with
 CMakeLists.txt          the project file
@@ -349,11 +450,17 @@ gives the same columns, and that is what makes a screenshot comparison meaningfu
   GPLv3; the JUCE 9 terms are the stricter AGPL.) Because this application is *combined* with JUCE
   rather than talking to it across a boundary, the open-source route means the whole application is
   distributed under AGPLv3.
-- **Monkey's Audio `MACDll64.dll`** in `ThirdParty/MACDll/` — BSD-3, `LICENSE.txt` travels with it.
-  It is loaded at run time and only used for `.ape`.
-- **ffmpeg** — not bundled, not linked, not required. It is only used, if present on `PATH`, as a
-  decoder for formats nothing built-in can open.
-- **Windows Media Foundation** — part of the operating system, used for the AAC/M4A/WMA family.
+- **Monkey's Audio** — Windows uses `MACDll64.dll` in `ThirdParty/MACDll/` (BSD-3, `LICENSE.txt`
+  travels with it), loaded at run time for `.ape`. Android compiles the official SDK 13.72 MACLib
+  sources in `ThirdParty/MACLib/` directly into the application (same BSD-3 licence, see
+  `ThirdParty/MACLib/License.txt`), so no separate shared library is needed.
+- **ffmpeg** — not bundled, not linked, not required. On Windows it is only used, if present on
+  `PATH`, as a decoder for formats nothing built-in can open; Android does not use ffmpeg.
+- **Windows Media Foundation** — part of the operating system, used on Windows for the AAC/M4A/WMA
+  family.
+- **Android MediaCodec / MediaMuxer / MediaExtractor** (`libmediandk`) — part of Android and the
+  NDK; used on Android for M4A/AAC/MP4 decoding and AAC-in-MP4 recording. No third-party codec
+  library is bundled.
 
 This repository does not contain VoceVista's code, its data files, or its colour-table file; the
 default colour ramp was transcribed from a screenshot of VoceVista's Colormap Editor, checked
@@ -405,6 +512,17 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
 - The stereo recording path has not been tested on a device with more than one input channel, so its
   behaviour there is unconfirmed. Everything it was built and checked against was a one-channel
   microphone, whose take is written to both channels as the same signal.
+- **Android** is a viewing/playback/recording app: it has no document editing, markers, region copy,
+  playback filters or file tabs, and its analyzer settings are fixed to the Singing defaults; only
+  the frequency scale and interface groups are exposed in the Android settings panel. Its recording
+  ceiling is the same 10-minute in-memory take as the desktop build; M4A saving depends on the
+  device's AAC encoder, and 8-bit/floating-point APE files are declined. Windows-only formats
+  (WMA/WMV/ASF/MP4 video and the ffmpeg-only containers) are not available on Android; the phone
+  build is arm64-only and the emulator build adds x86_64. The Android interface uses the compiled-in
+  `i18n` tables, and its `settings.ini` lives in the app's private data folder, not beside an
+  executable.
+- The `release` Android APK is unsigned unless signed with your own keystore; the debug APK signs
+  with the debug key.
 
 ---
 

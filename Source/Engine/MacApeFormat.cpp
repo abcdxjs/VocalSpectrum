@@ -1,5 +1,10 @@
 #include "MacApeFormat.h"
 
+#if JUCE_ANDROID
+ #include "All.h"
+ #include "MACLib.h"
+#endif
+
 namespace vs
 {
 #if JUCE_WINDOWS
@@ -157,7 +162,7 @@ public:
 
         auto* source = scratch.data();
         auto numSourceChannels = (int) numChannels;
-        auto blocksGot = (int) blocksRead;
+        auto blocksGot = static_cast<int> (blocksRead);
 
         if (bytesPerBlock == 2)
             ReadHelper<juce::AudioData::Int32, juce::AudioData::Int16,
@@ -180,6 +185,128 @@ public:
 private:
     const MacApi& mac;
     void* handle {};
+    int bytesPerBlock = 2;
+    bool opened = false;
+    std::vector<char> scratch;
+    juce::CriticalSection readLock;
+};
+} // namespace
+#elif JUCE_ANDROID
+namespace
+{
+/** Android builds the official MACLib sources straight into the app, so there is no DLL to load:
+    the same handle API is called directly. */
+class MacApeAndroidReader  : public juce::AudioFormatReader
+{
+public:
+    explicit MacApeAndroidReader (const juce::File& file)
+        : juce::AudioFormatReader (nullptr, "Monkey's Audio")
+    {
+        int error = 0;
+        const auto path = file.getFullPathName();
+        decompress = CreateIAPEDecompress (path.toWideCharPointer(), &error, true, false, false);
+
+        if (decompress == nullptr)
+            return;
+
+        bytesPerBlock = (int) decompress->GetInfo (APE::IAPEInfo::APE_INFO_BYTES_PER_SAMPLE);
+
+        /*  8-bit and floating point APE files exist but are rare; the reader only converts the two
+            depths voices come in. */
+        if (bytesPerBlock != 2 && bytesPerBlock != 3)
+        {
+            delete decompress;
+            decompress = nullptr;
+            return;
+        }
+
+        const auto rate = static_cast<double> (decompress->GetInfo (APE::IAPEInfo::APE_INFO_SAMPLE_RATE));
+        const auto channels = decompress->GetInfo (APE::IAPEInfo::APE_INFO_CHANNELS);
+        const auto blocks = decompress->GetInfo (APE::IAPEInfo::APE_DECOMPRESS_TOTAL_BLOCKS);
+
+        if (rate <= 0.0 || channels <= 0 || blocks <= 0)
+        {
+            delete decompress;
+            decompress = nullptr;
+            return;
+        }
+
+        sampleRate = rate;
+        numChannels = static_cast<unsigned int> (channels);
+        lengthInSamples = blocks;
+        bitsPerSample = static_cast<unsigned int> (bytesPerBlock * 8);
+        opened = true;
+    }
+
+    void adoptStream (juce::InputStream* stream)
+    {
+        if (opened)
+            input = stream;
+    }
+
+    ~MacApeAndroidReader() override
+    {
+        delete decompress;
+    }
+
+    bool isOpened() const  { return opened; }
+
+    bool readSamples (int* const* destChannels, int numDestChannels, int startOffsetInDestBuffer,
+                      int64 startSampleInFile, int numSamples) override
+    {
+        if (! opened || decompress == nullptr)
+            return false;
+
+        clearSamplesBeyondAvailableLength (destChannels, numDestChannels, startOffsetInDestBuffer,
+                                           startSampleInFile, numSamples, lengthInSamples);
+
+        const juce::ScopedLock sl (readLock);
+
+        if (numSamples <= 0)
+            return true;
+
+        scratch.resize ((size_t) numSamples * (size_t) bytesPerBlock * numChannels);
+
+        APE::int64 blocksRead = 0;
+        bool positionOk = false;
+
+        try
+        {
+            positionOk = decompress->Seek (static_cast<APE::int64> (startSampleInFile)) == 0
+                           && decompress->GetData (reinterpret_cast<unsigned char*> (scratch.data()),
+                                                   numSamples, &blocksRead) == 0;
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        if (! positionOk)
+            return false;
+
+        auto* source = scratch.data();
+        auto numSourceChannels = (int) numChannels;
+        auto blocksGot = static_cast<int> (blocksRead);
+
+        if (bytesPerBlock == 2)
+            ReadHelper<juce::AudioData::Int32, juce::AudioData::Int16,
+                        juce::AudioData::LittleEndian>::read (destChannels, startOffsetInDestBuffer,
+                                                              numDestChannels, source, numSourceChannels, blocksGot);
+        else
+            ReadHelper<juce::AudioData::Int32, juce::AudioData::Int24,
+                        juce::AudioData::LittleEndian>::read (destChannels, startOffsetInDestBuffer,
+                                                              numDestChannels, source, numSourceChannels, blocksGot);
+
+        for (int i = 0; i < numDestChannels; ++i)
+            if (destChannels[i] != nullptr)
+                zeromem (destChannels[i] + startOffsetInDestBuffer + blocksGot,
+                         sizeof (int) * (size_t) (numSamples - blocksGot));
+
+        return true;
+    }
+
+private:
+    APE::IAPEDecompress* decompress = nullptr;
     int bytesPerBlock = 2;
     bool opened = false;
     std::vector<char> scratch;
@@ -213,6 +340,22 @@ juce::AudioFormatReader* MacApeFormat::createReaderFor (juce::InputStream* strea
         }
 
         // A reader that did not open took no stream with it, so this deletes nothing but itself.
+        delete reader;
+    }
+#elif JUCE_ANDROID
+    std::unique_ptr<juce::InputStream> guard (deleteStreamIfOpeningFails ? stream : nullptr);
+
+    if (auto* file = dynamic_cast<juce::FileInputStream*> (stream))
+    {
+        auto* reader = new MacApeAndroidReader (file->getFile());
+
+        if (reader->isOpened())
+        {
+            reader->adoptStream (stream);
+            guard.release();
+            return reader;
+        }
+
         delete reader;
     }
 #else
