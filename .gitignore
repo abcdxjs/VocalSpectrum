@@ -30,6 +30,11 @@ Builds/Android/app/src/main/jniLibs/
 Builds/Android/local.properties
 *.cxx/
 
+# Release signing material stays on the machine that builds the APK. The public repo only carries
+# keystore.properties.example; keep vocalspectrum-release.jks and its passwords backed up separately.
+Builds/Android/keystore/
+Builds/Android/keystore.properties
+
 # Working material kept on disk for comparison with VoceVista. None of it is needed to build or run
 # the program: backup/ is dated snapshots of files under experiment, test/ is 94 MB of sample audio
 # used for measurement, the two screenshot folders and 建议.docx are reference notes.

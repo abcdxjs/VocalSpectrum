@@ -387,9 +387,15 @@ cd Builds\Android
 gradlew.bat assembleRelease
 ```
 
-which produces `app/build/outputs/apk/release/app-release-unsigned.apk` (about 6.2 MB, `arm64-v8a`
-only; sign it with your own keystore before installing). The build script needs the VS2019
-environment for the host `juceaide` tool when configuring CMake; see `docs/android-build.md`.
+which produces a release APK under `app/build/outputs/apk/release/`: when a local
+`Builds/Android/keystore.properties` exists (copy `keystore.properties.example` and point it at your
+keystore), Gradle signs it and produces `app-release.apk`; without that file it produces the unsigned
+`app-release-unsigned.apk` (about 6.4 MB, `arm64-v8a` only). Both the keystore and the properties
+file are gitignored; on this machine the keystore is `Builds/Android/keystore/vocalspectrum-release.jks`
+(PKCS12, alias `vocalspectrum`), with the passwords in `Builds/Android/keystore.properties`. **Back
+up both files**: every future release must be signed with the same key, or existing installs cannot
+be updated in place. The build script needs the VS2019 environment for the host `juceaide` tool when
+configuring CMake; see `docs/android-build.md`.
 
 The published zip is that folder plus one more file: `release/settings.default.ini`, packed under
 the name `settings.ini` beside the executable. It holds a single line, `language=en`, so that a
@@ -420,7 +426,7 @@ JUCE/                   a JUCE 9 checkout; the build reads CMakeLists.txt, modul
 ThirdParty/MACDll/      Monkey's Audio decoder DLL and its BSD-3 licence (Windows)
 ThirdParty/MACLib/      official Monkey's Audio SDK 13.72 MACLib/Shared sources and BSD-3 licence
                         (compiled as a static library for Android)
-Builds/Android/         Gradle shell, manifest, launcher icons, build-apk.bat
+Builds/Android/         Gradle shell, manifest, launcher icons, build-apk.bat, keystore.properties.example
 i18n/                   zh.txt, en.txt
 docs/                   README screenshot, android-setup.md, android-plan.md, android-handoff.md,
                         android-build.md
@@ -521,8 +527,10 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
   build is arm64-only and the emulator build adds x86_64. The Android interface uses the compiled-in
   `i18n` tables, and its `settings.ini` lives in the app's private data folder, not beside an
   executable.
-- The `release` Android APK is unsigned unless signed with your own keystore; the debug APK signs
-  with the debug key.
+- The repository carries no Android signing key: when a local
+  `Builds/Android/keystore.properties` exists, `gradlew assembleRelease` produces the signed
+  `app-release.apk`; otherwise the product is the unsigned `app-release-unsigned.apk`, which needs
+  signing before installing. The debug APK signs with the debug key.
 
 ---
 

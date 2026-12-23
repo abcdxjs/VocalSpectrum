@@ -330,8 +330,13 @@ cd Builds\Android
 gradlew.bat assembleRelease
 ```
 
-生成 `app/build/outputs/apk/release/app-release-unsigned.apk`（约 6.2 MB，仅 `arm64-v8a`；装到手机前需
-用自己的 keystore 签名）。配置 CMake 时宿主编 `juceaide` 需要 VS2019 环境，详见 `docs/android-build.md`。
+生成 `app/build/outputs/apk/release/` 下的 release APK：如果存在 `Builds/Android/keystore.properties`
+（从 `keystore.properties.example` 复制并指向本地签名库），Gradle 会直接签名并产出 `app-release.apk`；
+没有这个文件则产出未签名的 `app-release-unsigned.apk`（约 6.4 MB，仅 `arm64-v8a`）。签名库和
+properties 都已被 `.gitignore` 排除；本机的密钥库在 `Builds/Android/keystore/vocalspectrum-release.jks`
+（PKCS12，别名 `vocalspectrum`），密码写在同目录外的 `keystore.properties` 里。**这两个文件要单独备份**：
+以后每个版本都必须用同一把密钥签名，否则已安装的用户无法原地覆盖升级。配置 CMake 时宿主编 `juceaide`
+需要 VS2019 环境，详见 `docs/android-build.md`。
 
 发布用的 zip 就是那个目录再加一个文件：`release/settings.default.ini`，打包时以 `settings.ini` 的名字
 放在 exe 旁边。里面只有一行 `language=en`，这样下载下来的副本一开始就有一个可改的设置文件——改成
@@ -359,7 +364,7 @@ JUCE/                   JUCE 9 检出；构建真正读到的是 CMakeLists.txt�
 ThirdParty/MACDll/      Monkey's Audio 解码 DLL 及其 BSD-3 许可证（Windows）
 ThirdParty/MACLib/      官方 Monkey's Audio SDK 13.72 的 MACLib/Shared 源码与 BSD-3 许可证
                         （安卓编成静态库）
-Builds/Android/         Gradle 壳、Manifest、启动图标、build-apk.bat
+Builds/Android/         Gradle 壳、Manifest、启动图标、build-apk.bat、keystore.properties.example
 i18n/                   zh.txt、en.txt
 docs/                   两份 README 开头用的界面截图、android-setup.md、android-plan.md、
                         android-handoff.md、android-build.md
@@ -441,7 +446,9 @@ CMakeLists 会无条件 `add_subdirectory(extras/Build)`。`JUCE/examples` 与 `
   M4A 依赖设备的 AAC 编码器；8-bit/浮点 APE 会被拒绝。Windows 独有的格式（WMA/WMV/ASF/MP4 视频以及
   需要 ffmpeg 的容器）在 Android 上不可用；手机包只有 arm64，模拟器包另带 x86_64。界面文案用内嵌的
   `i18n` 映射表，`settings.ini` 位于应用私有数据目录而不是可执行文件旁边。
-- Android 的 `release` APK 默认未签名，需要用你自己的 keystore 签名后安装；debug APK 用调试密钥签名。
+- 仓库不携带 Android 签名密钥：存在本地 `Builds/Android/keystore.properties` 时 `gradlew assembleRelease`
+  产出已签名的 `app-release.apk`，否则产物是未签名的 `app-release-unsigned.apk`，需要自行签名后安装；
+  debug APK 用调试密钥签名。
 
 ---
 

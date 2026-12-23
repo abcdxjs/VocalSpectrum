@@ -183,3 +183,12 @@ adb shell am start -n com.vocalspectrum.android/com.rmsl.juce.JuceActivity
    `ExportPanel::onSelectionChanged` 在勾选、切范围、显示/隐藏及刷新时上报，隐藏或导出时清空。
    "界面"菜单隐藏的键盘/短时图在打开导出时置灰且取消勾选，也不计入导出集合；
    两个版本都做了这层判定。`ExportLookAndFeel` 用 12 px 勾选格，英文长标签在半宽列里不被截断。
+25. **release 签名**：`Builds/Android/app/build.gradle` 读取 `Builds/Android/keystore.properties`
+   （`storeFile` / `storeType` / `storePassword` / `keyAlias` / `keyPassword`）配置
+   `signingConfigs.release`；文件不存在时 release 仍产出 `app-release-unsigned.apk`，存在时产出
+   `app-release.apk`。本机密钥库是 `Builds/Android/keystore/vocalspectrum-release.jks`
+   （PKCS12，别名 `vocalspectrum`，RSA 2048，有效期 10000 天），密码在
+   `Builds/Android/keystore.properties`；两者都被 `.gitignore` 排除，公开仓库只保留
+   `keystore.properties.example` 模板。**务必把这两个文件备份到仓库外**；以后每个版本都要用同一
+   keystore 签名，换钥匙会导致已安装用户无法覆盖升级、只能卸载重装。可用 SDK 的
+   `apksigner verify --verbose` 检查产物是否已签名。
