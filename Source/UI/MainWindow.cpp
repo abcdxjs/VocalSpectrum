@@ -990,19 +990,47 @@ void MainContentComponent::fileWasOpened (const juce::File& file)
         an unsaved recording is the one thing a stray click on an old take can throw away -- which
         is exactly why the tabs used to be cleared when a recording started, and they are not any
         more. */
-    tab->onClick = [this] (const juce::File& f)
-    {
-        if (guardUnsavedRecording)
-            guardUnsavedRecording ([this, f] { showFile (f); });
-        else
-            showFile (f);
-    };
+    tab->onClick = [this] (const juce::File& f)  { switchToFileTab (f); };
     tab->onClose = [this] (const juce::File& f)  { closeFileTab (f); };
 
     fileTabs.add (tab);
     addAndMakeVisible (*tab);
     markActiveTab (file);
     resized();
+}
+
+bool MainContentComponent::hasPreservableRecording() const
+{
+    return recordingTab != nullptr
+        && (analysisEngine.hasRecordingSession() || analysisEngine.hasStashedRecording());
+}
+
+bool MainContentComponent::preserveRecordingForAnotherFile()
+{
+    if (analysisEngine.hasStashedRecording())
+        return true;
+
+    if (recordingTab != nullptr && analysisEngine.hasRecordingSession())
+        return analysisEngine.stashRecordingSession();
+
+    return false;
+}
+
+void MainContentComponent::switchToFileTab (const juce::File& file)
+{
+    /*  A recording tab is another document, not a reason to close the take: tuck the recording away
+        in memory and open the clicked file, leaving the recording tab where it was so clicking it
+        brings the take back untouched. */
+    if (preserveRecordingForAnotherFile())
+    {
+        showFile (file);
+        return;
+    }
+
+    if (guardUnsavedRecording)
+        guardUnsavedRecording ([this, file] { showFile (file); });
+    else
+        showFile (file);
 }
 
 void MainContentComponent::showFile (const juce::File& file)
@@ -1073,7 +1101,14 @@ void MainContentComponent::closeFileTab (const juce::File& file)
     if (fileTabs.isEmpty())
         analysisEngine.closeFile();
     else
-        showFile (fileTabs[jlimit (0, index, fileTabs.size() - 1)]->getFile());
+    {
+        auto* next = fileTabs[jlimit (0, index, fileTabs.size() - 1)];
+
+        if (next == recordingTab)
+            showRecording();
+        else
+            showFile (next->getFile());
+    }
 }
 
 /*  The tab that stands for a take, whether it carries the file the take was made out of or the
@@ -1092,7 +1127,14 @@ void MainContentComponent::closeTakeTab (const juce::File& file)
     resized();
 
     if (! fileTabs.isEmpty())
-        showFile (fileTabs[jlimit (0, index, fileTabs.size() - 1)]->getFile());
+    {
+        auto* next = fileTabs[jlimit (0, index, fileTabs.size() - 1)];
+
+        if (next == recordingTab)
+            showRecording();
+        else
+            showFile (next->getFile());
+    }
 }
 
 void MainContentComponent::forgetFileTab (const juce::File& file)
@@ -1229,16 +1271,18 @@ void MainContentComponent::retireRecordingTab()
     it the only way back to audio that had been safely saved. */
 void MainContentComponent::refreshRecordingTab()
 {
-    const auto saved = analysisEngine.getRecordingFile();
+    const bool hasRecordingDoc = analysisEngine.hasRecordingSession()
+                                   || analysisEngine.hasStashedRecording();
+    const auto saved = hasRecordingDoc ? analysisEngine.getRecordingFile() : juce::File{};
 
-    if (analysisEngine.hasRecordingSession() && saved.existsAsFile())
+    if (hasRecordingDoc && saved.existsAsFile())
     {
         retireRecordingTab();
         fileWasOpened (saved);
         return;
     }
 
-    if (! analysisEngine.hasRecordingSession())
+    if (! hasRecordingDoc)
     {
         retireRecordingTab();
         return;
@@ -1247,7 +1291,7 @@ void MainContentComponent::refreshRecordingTab()
     /*  A take made out of an opened file is still that file on screen: 粘贴, 剪切 and 在文件上录音
         all write on a document the user opened, and a second tab saying 未命名录音 beside its own
         would say that what they pasted into is something else. */
-    const auto origin = analysisEngine.getTakeOriginFile();
+    const auto origin = hasRecordingDoc ? analysisEngine.getTakeOriginFile() : juce::File{};
 
     if (origin.existsAsFile())
     {
@@ -1275,10 +1319,19 @@ void MainContentComponent::refreshRecordingTab()
             audio away, so it asks the same question 关闭当前文件 asks before it does. */
         recordingTab->onClose = [this] (const juce::File&)
         {
+            auto closeIt = [this]
+            {
+                if (analysisEngine.hasRecordingSession())
+                    analysisEngine.closeRecording();
+
+                if (analysisEngine.hasStashedRecording())
+                    analysisEngine.discardStashedRecording();
+            };
+
             if (guardUnsavedRecording)
-                guardUnsavedRecording ([this] { analysisEngine.closeRecording(); });
+                guardUnsavedRecording (closeIt);
             else
-                analysisEngine.closeRecording();
+                closeIt();
         };
 
         fileTabs.add (recordingTab);
@@ -1301,6 +1354,12 @@ void MainContentComponent::refreshRecordingTab()
     tab has ever meant here: "this is the document I am looking at". */
 void MainContentComponent::showRecording()
 {
+    if (analysisEngine.hasStashedRecording())
+    {
+        analysisEngine.restoreStashedRecording();
+        markActiveTab (juce::File{});
+    }
+
     spectrogram.followCursor();
     repaint();
 }
@@ -1393,9 +1452,13 @@ void MainContentComponent::toggleRecord()
     }
 
     if (analysisEngine.isLive())
+    {
         analysisEngine.stopLive();
+    }
     else
+    {
         analysisEngine.startLive();
+    }
 }
 
 void MainContentComponent::buttonClicked (juce::Button* button)
@@ -2270,7 +2333,7 @@ void MainWindow::menuItemSelected (int itemId, int)
         const juce::File file (recentFiles[itemId - recentFileFirst]);
 
         if (file.existsAsFile())
-            askAboutUnsavedRecording ([this, file] { openFile (file); });
+            prepareToOpenFile ([this, file] { openFile (file); });
 
         return;
     }
@@ -2278,7 +2341,7 @@ void MainWindow::menuItemSelected (int itemId, int)
     switch (itemId)
     {
         case fileOpen:
-            askAboutUnsavedRecording ([this] { chooseFilesToOpen(); });
+            prepareToOpenFile ([this] { chooseFilesToOpen(); });
             break;
 
         case fileNewRecording:
@@ -2500,7 +2563,9 @@ void MainWindow::saveRecording()
         already named. */
     if (auto own = engine.getDocumentFile(); own.existsAsFile())
     {
-        if (auto error = engine.saveRecordingTo (own); ! error.isEmpty())
+        const auto error = engine.saveRecordingTo (own);
+
+        if (! error.isEmpty())
             juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "保存失败"_u8, error);
         else
             content->sizeWindowForDocument();
@@ -2591,11 +2656,17 @@ bool MainWindow::writeAudioTo (const juce::File& dest, const juce::String& exten
 
 void MainWindow::askAboutUnsavedRecording (std::function<void()> proceed)
 {
-    if (! engine.hasUnsavedRecording())
+    const bool activeUnsaved = engine.hasRecordingSession() && engine.hasUnsavedRecording();
+    const bool stashedUnsaved = engine.hasStashedRecording() && engine.hasUnsavedStashedRecording();
+
+    if (! activeUnsaved && ! stashedUnsaved)
     {
         proceed();
         return;
     }
+
+    const auto seconds = activeUnsaved ? engine.getRecordingSeconds()
+                                       : engine.getStashedRecordingSeconds();
 
     /*  Replacing the document is the one way a recording gets thrown away by accident, which is
         the same rule the record button follows: nothing the user meant for a file may quietly cost
@@ -2603,7 +2674,7 @@ void MainWindow::askAboutUnsavedRecording (std::function<void()> proceed)
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                     .withIconType (juce::AlertWindow::WarningIcon)
                                     .withTitle ("录音还没保存"_u8)
-                                    .withMessage ("这段录音有 "_u8 + juce::String (engine.getRecordingSeconds(), 1)
+                                    .withMessage ("这段录音有 "_u8 + juce::String (seconds, 1)
                                                     + " 秒，还没保存。继续的话它就没了。"_u8)
                                     .withButton ("保存"_u8, 2)
                                     .withButton ("丢弃并继续"_u8, 1)
@@ -2624,9 +2695,14 @@ void MainWindow::askAboutUnsavedRecording (std::function<void()> proceed)
                                               standing over whatever comes next. Let it go first. */
                                           juce::MessageManager::callAsync ([this, proceed]
                                           {
+                                              if (engine.hasStashedRecording() && ! engine.hasRecordingSession())
+                                                  engine.restoreStashedRecording();
+
                                               saveRecording();
 
-                                              if (! engine.hasUnsavedRecording() && proceed)
+                                              if (! engine.hasUnsavedRecording()
+                                                  && ! engine.hasUnsavedStashedRecording()
+                                                  && proceed)
                                                   proceed();
                                           });
 
@@ -2634,7 +2710,16 @@ void MainWindow::askAboutUnsavedRecording (std::function<void()> proceed)
                                       }
 
                                       if (result == 1 && proceed)
+                                      {
+
+                                          if (engine.hasRecordingSession())
+                                              engine.closeRecording();
+
+                                          if (engine.hasStashedRecording())
+                                              engine.discardStashedRecording();
+
                                           proceed();
+                                      }
                                   });
 }
 
@@ -2701,12 +2786,29 @@ void MainWindow::addRecentFiles (juce::PopupMenu& menu) const
     menu.addSubMenu ("最近打开的音频文件"_u8, recent);
 }
 
+void MainWindow::prepareToOpenFile (std::function<void()> proceed)
+{
+    if (content->hasPreservableRecording())
+    {
+        proceed();
+        return;
+    }
+
+    askAboutUnsavedRecording (std::move (proceed));
+}
+
 void MainWindow::openFile (const juce::File& file)
 {
+    const bool hadStash = engine.hasStashedRecording();
+    const bool stashedNow = ! hadStash && content->preserveRecordingForAnotherFile();
+
     juce::String error;
 
     if (! engine.loadFile (file, error))
     {
+        if (stashedNow)
+            engine.restoreStashedRecording();
+
         juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8, error);
         return;
     }
@@ -2743,12 +2845,12 @@ void MainWindow::filesDropped (const juce::StringArray& files, int, int)
             accepted.add (path);
     }
 
-    /*  Dropping a file is just an open from the side, so it asks the same question first. */
-    askAboutUnsavedRecording ([this, accepted]
-                              {
-                                  for (auto& path : accepted)
-                                      openFile (juce::File (path));
-                              });
+    /*  Dropping a file is just an open from the side, so it keeps an unsaved recording tab too. */
+    prepareToOpenFile ([this, accepted]
+                       {
+                           for (auto& path : accepted)
+                               openFile (juce::File (path));
+                       });
 }
 
 void MainWindow::openSettingsPage()

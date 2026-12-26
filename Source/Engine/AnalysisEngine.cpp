@@ -2398,6 +2398,14 @@ void AnalysisEngine::openWithReader (const juce::File& requested, const juce::Fi
 
     liveAppendedSamples.store (0);   // nothing the microphone added is left for the ceiling to count
 
+    /*  A file replaces the document outright: the recording's long-term columns belong to the take
+        that is going away. Leaving them behind used to resurrect the discarded recording's picture
+        once the last opened file was closed and the active view fell back to liveData. */
+    {
+        const juce::ScopedLock sl (dataLock);
+        liveData.clear();
+    }
+
     /*  The file is the document now, and an opened file is the one thing this program never
         records onto. */
     recordingSession.store (false);
@@ -2722,7 +2730,9 @@ void AnalysisEngine::detachRecordingSource()
 void AnalysisEngine::play()
 {
     if (mode.load() == Mode::live)
+    {
         return;
+    }
 
     if (mode.load() == Mode::file && fileLoaded.load())
     {
@@ -2816,6 +2826,7 @@ double AnalysisEngine::getPositionSeconds() const
 
 double AnalysisEngine::getDurationSeconds() const { return fileDuration.load(); }
 
+
 /*  Back to the top of the document, and running again. The start() matters: JUCE's
     AudioTransportSource notices the stream has run out inside getNextAudioBlock, on the audio
     thread, and clears its own playing flag -- so by the time this thread sees the end, the
@@ -2854,7 +2865,9 @@ void AnalysisEngine::followPlayhead()
             the stop button clears this flag in stopPlayback, so looping never resurrects a playback
             the user asked to end. */
         if (loopPlayback.load() && wasPlayingLastTick)
+        {
             rewindForLoop();
+        }
 
         wasPlayingLastTick = false;
         return;
@@ -2906,7 +2919,9 @@ void AnalysisEngine::startLive()
         microphone has somewhere to go. The toolbar keeps the button off for the same reason, but
         this is the half that actually holds. */
     if (! canStartLive())
+    {
         return;
+    }
 
     /*  An opened file the user has declared modifiable becomes the take first: what the microphone
         writes on is the file's own audio, so a take that starts at the playhead replaces what
@@ -2996,7 +3011,9 @@ void AnalysisEngine::stopLive()
     liveActive.store (false);
 
     if (! wasLive)
+    {
         return;
+    }
 
     mode.store (fileLoaded.load() ? Mode::file : Mode::idle);
 
@@ -3051,6 +3068,9 @@ void AnalysisEngine::stopLive()
 
             if (! analysisRunning.load())
                 readFrameFromRecording (cursorSeconds.load());
+        }
+        else
+        {
         }
     }
 
@@ -3765,6 +3785,175 @@ void AnalysisEngine::closeRecording()
     }
 
     closeFile();
+}
+
+bool AnalysisEngine::stashRecordingSession()
+{
+    if (! recordingSession.load())
+        return false;
+
+    if (liveActive.load())
+        stopLive();
+
+    auto stash = std::make_unique<StashedRecording>();
+
+    {
+        const juce::ScopedLock sl (recordingLock);
+        stash->samples = std::move (liveRecording);
+        stash->right = std::move (liveRecordingRight);
+        liveRecording.clear();
+        liveRecordingRight.clear();
+    }
+
+    {
+        const juce::ScopedLock sl (dataLock);
+        stash->data = std::move (liveData);
+        liveData = SpectrogramData{};
+    }
+
+    stash->rate = liveRecordingRate.load();
+    stash->cursor = cursorSeconds.load();
+    stash->duration = fileDuration.load();
+    stash->markerStart = markerStartSeconds.load();
+    stash->markerEnd = markerEndSeconds.load();
+    stash->channels = takeChannels.load();
+    stash->layoutLatched = takeLayoutLatched.load();
+    stash->savedFrames = savedRecordingFrames.load();
+    stash->appendedSamples = liveAppendedSamples.load();
+    stash->lastVoiced = lastVoicedSample.load();
+    stash->streamStart = liveStreamStartSample.load();
+    stash->recordingFile = recordingFile;
+    stash->takeOriginFile = takeOriginFile;
+    stash->editable = documentEditable.load();
+
+    liveActive.store (false);
+    recordingSession.store (false);
+    recordingLoaded.store (false);
+    recordingFile = juce::File{};
+    takeOriginFile = juce::File{};
+    savedRecordingFrames.store (0);
+    liveAppendedSamples.store (0);
+    lastVoicedSample.store (-1);
+    liveRecordingRate.store (0.0);
+    documentEditable.store (false);
+    fileLoaded.store (false);
+    loadingFile.store (false);
+    currentFilePath = juce::File{};
+    analysisFilePath = juce::File{};
+    mode.store (Mode::idle);
+    transport.stop();
+    transport.setSource (nullptr);
+    readerSource.reset();
+    recordingSource.reset();
+    recordingSourceAttached.store (false);
+
+    {
+        const juce::ScopedLock sl (scrubLock);
+        scrubReader.reset();
+    }
+
+    {
+        const juce::ScopedLock sl (frameLock);
+        currentSpectrum.clear();
+        currentSpectrum.insertMultiple (0, -120.0f, analysisRows);
+        currentPitch = {};
+    }
+
+    cursorSeconds.store (0.0);
+    fileDuration.store (0.0);
+    clearMarkers();
+
+    stashedRecording = std::move (stash);
+    stateChanged.sendChangeMessage();
+    return true;
+}
+
+bool AnalysisEngine::restoreStashedRecording()
+{
+    if (stashedRecording == nullptr)
+        return false;
+
+    auto stash = std::move (stashedRecording);
+
+    storePassFor (currentFilePath);
+    offlinePending.store (false);
+    ++offlineGeneration;
+
+    transport.stop();
+    transport.setSource (nullptr);
+    readerSource.reset();
+    recordingSource.reset();
+    recordingSourceAttached.store (false);
+
+    {
+        const juce::ScopedLock sl (scrubLock);
+        scrubReader.reset();
+    }
+
+    {
+        const juce::ScopedLock sl (dataLock);
+        fileData.clear();
+        liveData = std::move (stash->data);
+    }
+
+    {
+        const juce::ScopedLock sl (recordingLock);
+        liveRecording = std::move (stash->samples);
+        liveRecordingRight = std::move (stash->right);
+    }
+
+    liveRecordingRate.store (stash->rate);
+    takeChannels.store (stash->channels);
+    takeLayoutLatched.store (stash->layoutLatched);
+    savedRecordingFrames.store (stash->savedFrames);
+    liveAppendedSamples.store (stash->appendedSamples);
+    lastVoicedSample.store (stash->lastVoiced);
+    liveStreamStartSample.store (stash->streamStart);
+    recordingFile = stash->recordingFile;
+    takeOriginFile = stash->takeOriginFile;
+    documentEditable.store (stash->editable);
+    recordingSession.store (true);
+    recordingLoaded.store (true);
+    liveActive.store (false);
+    currentFilePath = juce::File{};
+    analysisFilePath = juce::File{};
+    fileLoaded.store (false);
+    loadingFile.store (false);
+    cursorSeconds.store (stash->cursor);
+    fileDuration.store (stash->duration);
+    markerStartSeconds.store (stash->markerStart);
+    markerEndSeconds.store (stash->markerEnd);
+    mode.store (Mode::idle);
+    configureProcessors();
+
+    if (! stash->samples.empty())
+        readFrameFromRecording (stash->cursor);
+
+    stateChanged.sendChangeMessage();
+    return true;
+}
+
+void AnalysisEngine::discardStashedRecording()
+{
+    if (stashedRecording == nullptr)
+        return;
+
+    stashedRecording.reset();
+    stateChanged.sendChangeMessage();
+}
+
+bool AnalysisEngine::hasUnsavedStashedRecording() const
+{
+    return stashedRecording != nullptr
+        && stashedRecording->samples.size() != stashedRecording->savedFrames;
+}
+
+double AnalysisEngine::getStashedRecordingSeconds() const
+{
+    if (stashedRecording == nullptr || ! (stashedRecording->rate > 0.0))
+        return 0.0;
+
+    return static_cast<double> (stashedRecording->samples.size()) / stashedRecording->rate;
 }
 
 juce::String AnalysisEngine::saveRecordingTo (const juce::File& dest)

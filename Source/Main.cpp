@@ -19,6 +19,7 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+
         /*  Before anything that builds a string: the mapping file has to be in place when the
             first menu title or tooltip is made, or the window opens in the wrong language. */
         applyLanguage();

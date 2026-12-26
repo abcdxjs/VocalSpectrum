@@ -121,6 +121,11 @@ public:
     bool isAwaitingFilterDrag() const     { return spectrogram.isAwaitingFilter(); }
     bool isSpectrumShown() const  { return showSpectrum; }
 
+    /** True while a new, still-open recording tab is being kept in memory (or active). Opening
+        another audio file tucks it away instead of treating the open as closing the recording. */
+    bool hasPreservableRecording() const;
+    bool preserveRecordingForAnotherFile();
+
     /** Re-reads device names, transport state and the file title from the engine. */
     void refreshState();
 
@@ -228,6 +233,7 @@ private:
     void refreshRecordingTab();
     void retireRecordingTab();
     void showRecording();
+    void switchToFileTab (const juce::File&);
     FileTab* recordingTab = nullptr;
     juce::String recordingTabName;
     void markActiveTab (const juce::File&);
@@ -371,6 +377,9 @@ private:
 
     void openFile (const juce::File&);
     void chooseFilesToOpen();
+    /** Opening another audio file keeps an unsaved new-recording tab alive in memory; only a
+        recording without such a tab still asks the save/discard question. */
+    void prepareToOpenFile (std::function<void()> proceed);
     void startNewRecording();
     void saveRecording();
     /** 另存为: the audio on screen -- an opened file or a recording -- out again under another name

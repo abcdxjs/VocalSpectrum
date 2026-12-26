@@ -72,7 +72,10 @@ tracked fundamental, and the panel on the right is the spectrum of the frame the
 - **Piano keyboard** (far left). White keys only are labelled; clicking one plays that tone, and the
   column beside it names every semitone and shows its frequency.
 - **File tabs** at the bottom left: several files can be open at once, each keeping its own playhead
-  and its own finished analysis.
+  and its own finished analysis. An unsaved new recording is a tab too: switching to another tab or
+  opening an audio file tucks it into memory and keeps its tab, and tapping back restores it
+  without a save prompt; only closing the recording tab, quitting, starting a new recording or
+  discarding after recording asks.
 
 ## Features
 
@@ -284,8 +287,8 @@ would swap the interface of the *next* run in order to undo one number.
 ## The Android app
 
 The Android build lives in `Source/Android` and is packaged by the Gradle shell in `Builds/Android`.
-It keeps the single-document model, locked to landscape so the long-term and instantaneous panes fit
-side by side:
+It is locked to landscape so the long-term and instantaneous panes fit side by side, and its top bar
+keeps up to three documents open at once (including a new recording):
 
 - **Layout, left to right**: compact piano keyboard (equal white-key bands, black-key tabs, note
   names; tapping a key plays its reference tone), Hz column, long-term spectrogram (single-finger
@@ -311,6 +314,13 @@ side by side:
 - **Saving**: recordings save as WAV, FLAC or M4A through the system save dialog (SAF); the format is
   chosen in a small menu before choosing the destination. Save/export confirmations show the written
   file name.
+- **File tabs**: the top-bar slot that used to show "No file open" holds up to three file tabs
+  (a new recording counts as one). Labels are cut to at most five Chinese characters or ten English
+  characters. Tapping a tab switches documents; switching away or opening another audio file stashes
+  an unsaved recording in memory and leaves its tab there, so tapping back restores it untouched
+  instead of prompting to save/discard. Only closing an unsaved recording, starting another recording
+  over it, or opening a fourth file (which asks you to close one first) discards or refuses. Saved
+  recording tabs keep a cached copy too and can be switched back to.
 - **Volume / brightness**: the narrow upright dB bar on the right can be dragged up or down with one
   finger to move the displayed level window (total dB span stays fixed).
 - **Settings**: the overlay panel has the two groups described above. Language follows the system
@@ -519,7 +529,9 @@ it is, and most of them name the measurement or the VoceVista behaviour that dec
   behaviour there is unconfirmed. Everything it was built and checked against was a one-channel
   microphone, whose take is written to both channels as the same signal.
 - **Android** is a viewing/playback/recording app: it has no document editing, markers, region copy,
-  playback filters or file tabs, and its analyzer settings are fixed to the Singing defaults; only
+  playback filters or bottom file-tab strip (its top bar keeps up to three documents, including a
+  new recording, as tabs — see the Android section), and its analyzer settings are fixed to the
+  Singing defaults; only
   the frequency scale and interface groups are exposed in the Android settings panel. Its recording
   ceiling is the same 10-minute in-memory take as the desktop build; M4A saving depends on the
   device's AAC encoder, and 8-bit/floating-point APE files are declined. Windows-only formats

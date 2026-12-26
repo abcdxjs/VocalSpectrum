@@ -119,6 +119,7 @@ public:
     double getPositionSeconds() const;
     double getDurationSeconds() const;
 
+
     /** Analyses the audio the transport is actually reading, so the spectrum, the pitch and the
         playhead keep moving while the file plays. */
     void followPlayhead();
@@ -238,6 +239,16 @@ public:
         having no document to belong to. */
     void closeRecording ();
 
+    /** Keeps the recording document in memory while another file is shown on its tab. The next
+        time the recording tab is clicked it comes back exactly as it was: samples, picture,
+        cursor, markers and unsaved state. */
+    bool stashRecordingSession();
+    bool restoreStashedRecording();
+    void discardStashedRecording();
+    bool hasStashedRecording() const          { return stashedRecording != nullptr; }
+    bool hasUnsavedStashedRecording() const;
+    double getStashedRecordingSeconds() const;
+
     /** Seconds of microphone audio the current recording holds. */
     double getRecordingSeconds() const;
     bool hasRecordingAudio() const;
@@ -315,6 +326,22 @@ public:
     std::atomic<bool> analysisRunning { false };
 
 private:
+    struct StashedRecording
+    {
+        std::vector<float> samples, right;
+        SpectrogramData data;
+        double rate = 0.0, cursor = 0.0, duration = 0.0;
+        double markerStart = noMarker, markerEnd = noMarker;
+        int channels = 1;
+        bool layoutLatched = false;
+        size_t savedFrames = 0, appendedSamples = 0;
+        int64 lastVoiced = -1, streamStart = 0;
+        juce::File recordingFile, takeOriginFile;
+        bool editable = false;
+    };
+
+    std::unique_ptr<StashedRecording> stashedRecording;
+
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,

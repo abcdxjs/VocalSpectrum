@@ -14,8 +14,24 @@
 namespace vs
 {
 
-/** 安卓版主界面：顶栏（文件 / 界面 / 设置 / 走带 / 输入源 / 导出 / 关于）+ 键盘 + 长时频谱图 +
-    右侧瞬时频谱图，外加设置、导出、关于三个组件内覆盖面板。单文档：打开一个文件就替换掉上一个。 */
+/** 安卓顶栏的文件标签条：最多三个等宽小标签，点击切换。 */
+class AndroidFileTabStrip  : public juce::Component
+{
+public:
+    std::function<void(int)> onSelect;
+
+    void setTabs (const juce::StringArray& names, int activeIndex);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    juce::StringArray labels;
+    int active = -1;
+};
+
+/** 安卓版主界面：顶栏（文件 / 界面 / 设置 / 走带 / 输入源 / 文件标签 / 导出 / 关于）+ 键盘 +
+    长时频谱图 + 右侧瞬时频谱图，外加设置、导出、关于三个组件内覆盖面板。最多同时打开 3 个文档
+    （包括新建录音）。 */
 class MainComponent   : public juce::Component,
                         private juce::ChangeListener,
                         private juce::Timer
@@ -35,7 +51,13 @@ private:
     void openFile();
     void openFilePicker();
     void openUrl (const juce::URL& url);
-    void loadStagedFile (const juce::File& file);
+    void openStagedFile (const juce::File& file, const juce::String& displayName, bool ownedCopy);
+    void activateTab (int index);
+    void loadTab (int index);
+    void removeTabAt (int index);
+    int findRecordingTab() const;
+    void refreshTabs();
+    void markRecordingTabSaved (const juce::File& stagedCopy, const juce::String& displayName);
     void refreshStatus();
     void refreshTransport();
 
@@ -83,6 +105,7 @@ private:
     juce::TextButton exportButton;
     juce::TextButton aboutButton;
     juce::Label statusLabel;
+    AndroidFileTabStrip tabStrip;
     struct ExportTint : public juce::Component
     {
         std::vector<juce::Rectangle<int>> panes;
@@ -97,7 +120,16 @@ private:
     std::unique_ptr<SettingsPanel> settingsPanel;
     std::unique_ptr<ExportPanel> exportPanel;
     std::unique_ptr<AboutPanel> aboutPanel;
-    juce::File stagedFile;
+
+    struct OpenTab
+    {
+        juce::String displayName;
+        juce::File file;       // staged/cached backing file; empty for an unsaved recording
+        bool ownedFile = false; // staged copy created by us and safe to delete when the tab closes
+        bool recording = false; // still backed by the engine's recording session
+    };
+    std::vector<OpenTab> openTabs;
+    int activeTab = -1;
     juce::Rectangle<int> safeContentBounds;
     bool lastTransportPlaying = false;
     bool showKeyboard = true;

@@ -192,3 +192,11 @@ adb shell am start -n com.vocalspectrum.android/com.rmsl.juce.JuceActivity
    `keystore.properties.example` 模板。**务必把这两个文件备份到仓库外**；以后每个版本都要用同一
    keystore 签名，换钥匙会导致已安装用户无法覆盖升级、只能卸载重装。可用 SDK 的
    `apksigner verify --verbose` 检查产物是否已签名。
+26. **文件标签与录音暂存**：顶栏原"未打开文件"位置改为 `AndroidFileTabStrip`（最多 3 个文档，含新建
+   录音）；标签名按全角 2、半角 1 宽度单位累计不超过 10 截断（最多 5 个中文或 10 个英文字符）。每个
+   SAF 打开的文档在 `vs-open/` 保留独立暂存副本（不再覆盖上一个），保存后的录音也复制一份缓存供切回。
+   切换到文件标签或从文件菜单/拖入打开新文件时，共享引擎 `AnalysisEngine::stashRecordingSession()`
+   把录音会话的采样、长时图列、光标、标记、可保存状态整体移入内存，录音标签保持；点回录音标签由
+   `restoreStashedRecording()` 恢复。Android/Win `openWithReader` 与丢弃路径还会清理 `liveData`，
+   避免丢弃录音后关掉文件时旧长时图残留。Windows 对应逻辑在 `MainContentComponent::switchToFileTab`
+   /`MainWindow::prepareToOpenFile`。

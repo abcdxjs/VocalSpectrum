@@ -220,6 +220,77 @@ bool writeImageFile (const juce::Image& image, const juce::File& file, int forma
     return png.writeImageToStream (image, *out);
 }
 #endif
+
+/*  文件标签名最多显示前 5 个中文或 10 个英文宽度：全角字符按 2 个宽度单位、半角按 1 个，
+    合计不超过 10。 */
+juce::String shortenTabName (const juce::String& name)
+{
+    juce::String shown;
+    int width = 0;
+
+    for (int i = 0; i < name.length(); ++i)
+    {
+        const auto c = name[i];
+        const int units = c >= 0x2E80 ? 2 : 1;
+
+        if (width + units > 10)
+            break;
+
+        width += units;
+        shown += juce::String::charToString (c);
+    }
+
+    return shown;
+}
+}
+
+void AndroidFileTabStrip::setTabs (const juce::StringArray& names, int activeIndex)
+{
+    labels = names;
+    active = activeIndex;
+    repaint();
+}
+
+void AndroidFileTabStrip::paint (juce::Graphics& g)
+{
+    if (labels.isEmpty())
+        return;
+
+    const auto area = getLocalBounds().toFloat();
+    const auto count = labels.size();
+    const auto slotWidth = juce::jmin (80.0f, area.getWidth() / static_cast<float> (count));
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto tab = juce::Rectangle<float> (area.getX() + static_cast<float> (i) * slotWidth,
+                                                  area.getY(), slotWidth - 2.0f, area.getHeight())
+                             .reduced (0.5f);
+
+        const bool isActive = i == active;
+
+        g.setColour (isActive ? juce::Colour (62, 69, 80) : juce::Colour (38, 40, 46));
+        g.fillRoundedRectangle (tab, 3.0f);
+        g.setColour (isActive ? juce::Colour (130, 150, 180) : juce::Colour (78, 80, 86));
+        g.drawRoundedRectangle (tab.reduced (0.5f), 3.0f, 1.0f);
+
+        g.setColour (isActive ? juce::Colours::white : juce::Colours::white.withAlpha (0.8f));
+        g.setFont (juce::Font (11.0f));
+        g.drawFittedText (labels[i], tab.reduced (3.0f, 0.0f).toNearestInt(),
+                          juce::Justification::centred, 1);
+    }
+}
+
+void AndroidFileTabStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (labels.isEmpty())
+        return;
+
+    const auto count = labels.size();
+    const auto slotWidth = juce::jmin (80.0f, static_cast<float> (getWidth()) / static_cast<float> (count));
+    const auto index = static_cast<int> (e.x / slotWidth);
+
+    if (index >= 0 && index < count && onSelect != nullptr)
+        onSelect (index);
 }
 
 MainComponent::MainComponent()
@@ -325,6 +396,7 @@ MainComponent::MainComponent()
     statusLabel.setFont (juce::Font (12.0f));
     statusLabel.setJustificationType (juce::Justification::centredRight);
     statusLabel.setInterceptsMouseClicks (false, false);
+    tabStrip.onSelect = [this] (int index) { activateTab (index); };
     exportTintOverlay.setInterceptsMouseClicks (false, false);
 
     for (auto* b : { &startButton, &playButton, &stopButton, &recordButton, &endButton, &loopButton })
@@ -376,6 +448,7 @@ MainComponent::MainComponent()
     addAndMakeVisible (view);
     addAndMakeVisible (spectrumView);
     addAndMakeVisible (statusLabel);
+    addChildComponent (tabStrip);
     addChildComponent (exportTintOverlay);
     addChildComponent (loadingOverlay);
 
@@ -384,6 +457,7 @@ MainComponent::MainComponent()
     showIntensityScale = getAppSettings().showIntensityScale;
     showSpectrum = getAppSettings().showSpectrum;
     applyViewVisibility();
+    refreshTabs();
 
     setSize (640, 360);
     refreshStatus();
@@ -438,15 +512,16 @@ void MainComponent::resized()
     top.removeFromLeft (2);
 
     for (auto* b : { &startButton, &playButton, &stopButton, &recordButton, &endButton, &loopButton })
-        b->setBounds (top.removeFromLeft (27).reduced (1, 6));
+        b->setBounds (top.removeFromLeft (25).reduced (1, 6));
 
     top.removeFromLeft (4);
-    inputDeviceBox.setBounds (top.removeFromLeft (102).reduced (0, 6));
+    inputDeviceBox.setBounds (top.removeFromLeft (92).reduced (0, 6));
 
-    aboutButton.setBounds (top.removeFromRight (48).reduced (5, 6));
+    aboutButton.setBounds (top.removeFromRight (46).reduced (4, 6));
     top.removeFromRight (2);
-    exportButton.setBounds (top.removeFromRight (112).reduced (5, 6));
+    exportButton.setBounds (top.removeFromRight (106).reduced (4, 6));
     statusLabel.setBounds (top.reduced (5, 0));
+    tabStrip.setBounds (top.reduced (2, 5));
 
     auto spectrumWidth = 0;
 
@@ -546,6 +621,188 @@ void MainComponent::refreshTransport()
     const auto canRecord = analysisEngine.canStartLive() || live;
     recordButton.setEnabled (canRecord);
     recordButton.setLit (live);
+}
+
+int MainComponent::findRecordingTab() const
+{
+    for (int i = 0; i < static_cast<int> (openTabs.size()); ++i)
+        if (openTabs[static_cast<size_t> (i)].recording)
+            return i;
+
+    return -1;
+}
+
+void MainComponent::removeTabAt (int index)
+{
+    if (index < 0 || index >= static_cast<int> (openTabs.size()))
+        return;
+
+    const auto tab = openTabs[static_cast<size_t> (index)];
+
+    if (tab.ownedFile && tab.file.existsAsFile())
+        tab.file.deleteFile();
+
+    openTabs.erase (openTabs.begin() + index);
+
+    if (activeTab == index)
+        activeTab = -1;
+    else if (activeTab > index)
+        --activeTab;
+}
+
+void MainComponent::refreshTabs()
+{
+    juce::StringArray labels;
+
+    for (const auto& tab : openTabs)
+        labels.add (shortenTabName (tab.displayName));
+
+    tabStrip.setTabs (labels, activeTab);
+    const auto hasTabs = ! openTabs.empty();
+    tabStrip.setVisible (hasTabs);
+    statusLabel.setVisible (! hasTabs);
+    tabStrip.repaint();
+}
+
+void MainComponent::markRecordingTabSaved (const juce::File& stagedCopy, const juce::String& displayName)
+{
+    int index = activeTab;
+
+    if (index < 0 || index >= static_cast<int> (openTabs.size())
+        || (! openTabs[static_cast<size_t> (index)].recording
+            && findRecordingTab() >= 0))
+        index = findRecordingTab();
+
+    if (index < 0)
+        return;
+
+    auto& tab = openTabs[static_cast<size_t> (index)];
+
+    if (tab.ownedFile && tab.file != stagedCopy && tab.file.existsAsFile())
+        tab.file.deleteFile();
+
+    tab.file = stagedCopy;
+    tab.ownedFile = true;
+
+    if (displayName.isNotEmpty())
+        tab.displayName = displayName;
+
+    refreshTabs();
+    refreshStatus();
+    refreshTransport();
+}
+
+void MainComponent::loadTab (int index)
+{
+    if (index < 0 || index >= static_cast<int> (openTabs.size()))
+        return;
+
+    auto& tab = openTabs[static_cast<size_t> (index)];
+
+    if (tab.recording)
+    {
+        if (analysisEngine.hasStashedRecording())
+            analysisEngine.restoreStashedRecording();
+
+        activeTab = index;
+        view.resetForNewDocument();
+        refreshTabs();
+        refreshStatus();
+        refreshTransport();
+        view.repaint();
+        spectrumView.repaint();
+        return;
+    }
+
+    if (! tab.file.existsAsFile())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8,
+                                                "找不到这个文件：\n"_u8 + tab.file.getFullPathName());
+        return;
+    }
+
+    analysisEngine.stopPlayback();
+
+    juce::String error;
+
+    if (! analysisEngine.loadFile (tab.file, error))
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8, error);
+        return;
+    }
+
+    activeTab = index;
+    view.resetForNewDocument();
+    refreshTabs();
+    refreshStatus();
+    refreshTransport();
+    view.repaint();
+    spectrumView.repaint();
+}
+
+void MainComponent::activateTab (int index)
+{
+    if (index < 0 || index >= static_cast<int> (openTabs.size()) || index == activeTab)
+        return;
+
+    if (openTabs[static_cast<size_t> (index)].recording)
+    {
+        loadTab (index);
+        return;
+    }
+
+    /*  Switching to a file keeps the recording tab alive: tuck its take into memory so clicking
+        the recording tab brings it back untouched instead of asking to save or discard it. */
+    if (analysisEngine.hasRecordingSession())
+        analysisEngine.stashRecordingSession();
+
+    activeTab = -1;
+    loadTab (index);
+}
+
+void MainComponent::openStagedFile (const juce::File& file, const juce::String& displayName, bool ownedCopy)
+{
+    if (openTabs.size() >= 3)
+    {
+        if (ownedCopy)
+            file.deleteFile();
+
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开文件"_u8,
+                                                "最多同时打开 3 个文件，请先关闭一个。"_u8);
+        refreshTabs();
+        refreshStatus();
+        refreshTransport();
+        return;
+    }
+
+    if (analysisEngine.hasRecordingSession())
+        analysisEngine.stashRecordingSession();
+
+    analysisEngine.stopPlayback();
+
+    juce::String error;
+
+    if (! analysisEngine.loadFile (file, error))
+    {
+        if (ownedCopy)
+            file.deleteFile();
+
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8, error);
+        refreshTabs();
+        refreshStatus();
+        refreshTransport();
+        return;
+    }
+
+    openTabs.push_back ({ displayName.isNotEmpty() ? displayName : file.getFileName(),
+                          file, ownedCopy, false });
+    activeTab = static_cast<int> (openTabs.size()) - 1;
+    view.resetForNewDocument();
+    refreshTabs();
+    refreshStatus();
+    refreshTransport();
+    view.repaint();
+    spectrumView.repaint();
 }
 
 void MainComponent::refreshStatus()
@@ -983,7 +1240,22 @@ void MainComponent::exportScreenshot (const juce::SparseSet<int>& views, bool wh
 
 void MainComponent::startNewRecording()
 {
-    if (analysisEngine.hasRecordingSession() && analysisEngine.hasUnsavedRecording())
+    const auto existingRecordingTab = findRecordingTab();
+
+    if (openTabs.size() >= 3 && (existingRecordingTab < 0
+                                 || openTabs[static_cast<size_t> (existingRecordingTab)].file.existsAsFile()))
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "新建录音"_u8,
+                                                "最多同时打开 3 个文件，请先关闭一个。"_u8);
+        return;
+    }
+
+    const bool activeUnsaved = analysisEngine.hasRecordingSession()
+                                      && analysisEngine.hasUnsavedRecording();
+    const bool stashedUnsaved = analysisEngine.hasStashedRecording()
+                                   && analysisEngine.hasUnsavedStashedRecording();
+
+    if (activeUnsaved || stashedUnsaved)
     {
         juce::Component::SafePointer<MainComponent> safe (this);
 
@@ -1006,9 +1278,52 @@ void MainComponent::startNewRecording()
 
 void MainComponent::createNewRecordingNow()
 {
+    const auto oldRecordingTab = findRecordingTab();
+    const auto oldSavedCopy = oldRecordingTab >= 0
+                                && openTabs[static_cast<size_t> (oldRecordingTab)].file.existsAsFile();
+    const auto remainingTabs = static_cast<int> (openTabs.size())
+                                - (oldRecordingTab >= 0 && ! oldSavedCopy ? 1 : 0);
+
+    if (remainingTabs >= 3)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "新建录音"_u8,
+                                                "最多同时打开 3 个文件，请先关闭一个。"_u8);
+        return;
+    }
+
     analysisEngine.stopPlayback();
+
+    if (oldRecordingTab >= 0)
+    {
+        if (analysisEngine.hasRecordingSession())
+            analysisEngine.closeRecording();
+
+        if (analysisEngine.hasStashedRecording())
+            analysisEngine.discardStashedRecording();
+
+        if (oldSavedCopy)
+        {
+            openTabs[static_cast<size_t> (oldRecordingTab)].recording = false;
+        }
+        else
+        {
+            removeTabAt (oldRecordingTab);
+            activeTab = -1;
+        }
+    }
+    else if (analysisEngine.hasStashedRecording())
+    {
+        analysisEngine.discardStashedRecording();
+    }
+
     analysisEngine.createNewRecording();
+
+    const auto suggestion = "录音 "_u8 + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S") + ".wav";
+    openTabs.push_back ({ suggestion, juce::File{}, false, true });
+    activeTab = static_cast<int> (openTabs.size()) - 1;
+
     view.resetForNewDocument();
+    refreshTabs();
     refreshStatus();
     refreshTransport();
     view.repaint();
@@ -1070,7 +1385,7 @@ void MainComponent::saveRecordingAs (const juce::String& extension)
     saveChooser->launchAsync (juce::FileBrowserComponent::saveMode
                                 | juce::FileBrowserComponent::canSelectFiles
                                 | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [safe, temp] (const juce::FileChooser& fc)
+                              [safe, temp, suggestedName, extension] (const juce::FileChooser& fc)
                               {
                                   if (safe == nullptr)
                                       return;
@@ -1086,15 +1401,48 @@ void MainComponent::saveRecordingAs (const juce::String& extension)
                                   if (writeAudioFileToUrl (temp, url, error))
                                   {
                                       const auto name = url.getFileName();
+                                      const auto savedName = name.isNotEmpty() ? name : suggestedName;
+
+                                      /*  Keep a private cache copy for the saved recording's tab so it can
+                                          still be switched back to after the system temporary file goes. */
+                                      auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                                     .getChildFile ("vs-open");
+                                      dir.createDirectory();
+                                      auto safeName = juce::File::createLegalFileName (savedName);
+
+                                      if (safeName.isEmpty())
+                                          safeName = "recording";
+
+                                      if (extensionFromFileName (safeName).isEmpty())
+                                          safeName << "." << extension;
+
+                                      auto cached = dir.getChildFile (safeName);
+                                      const auto stem = cached.getFileNameWithoutExtension();
+                                      const auto ext = cached.getFileExtension();
+
+                                      for (int n = 1; cached.existsAsFile(); ++n)
+                                          cached = dir.getChildFile (stem + "_" + juce::String (n) + ext);
+
+                                      const auto cachedOk = temp.copyFileTo (cached);
+
+                                      if (cachedOk)
+                                      {
+                                          safe->markRecordingTabSaved (cached, savedName);
+                                          temp.deleteFile();
+                                      }
+                                      else
+                                      {
+                                          safe->markRecordingTabSaved (temp, savedName);
+                                      }
+
                                       juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon, "已保存"_u8,
-                                                                              name.isNotEmpty() ? name : "file"_u8);
+                                                                              savedName.isNotEmpty() ? savedName : "file"_u8);
                                   }
                                   else
                                   {
                                       juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "保存失败"_u8, error);
+                                      temp.deleteFile();
                                   }
-
-                                  temp.deleteFile();
                               });
 }
 
@@ -1130,7 +1478,22 @@ void MainComponent::closeDocumentNow()
     else if (analysisEngine.hasFile())
         analysisEngine.closeFile();
 
+    const auto closedIndex = activeTab;
+
+    if (closedIndex >= 0 && closedIndex < static_cast<int> (openTabs.size()))
+        removeTabAt (closedIndex);
+
+    activeTab = -1;
+
+    if (! openTabs.empty())
+    {
+        const auto next = juce::jlimit (0, static_cast<int> (openTabs.size()) - 1, closedIndex);
+        loadTab (next);
+        return;
+    }
+
     view.resetForNewDocument();
+    refreshTabs();
     refreshStatus();
     refreshTransport();
     view.repaint();
@@ -1195,29 +1558,18 @@ void MainComponent::toggleRecord()
 
 void MainComponent::openFile()
 {
-    if (analysisEngine.hasRecordingSession() && analysisEngine.hasUnsavedRecording())
-    {
-        juce::Component::SafePointer<MainComponent> safe (this);
-
-        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                          .withIconType (juce::AlertWindow::WarningIcon)
-                                          .withTitle ("打开文件"_u8)
-                                          .withMessage ("当前录音还没保存，打开别的文件会丢掉它。继续吗？"_u8)
-                                          .withButton ("继续"_u8, 1)
-                                          .withButton ("取消"_u8, 0),
-                                      [safe] (int result)
-                                      {
-                                          if (safe != nullptr && result == 1)
-                                              safe->openFilePicker();
-                                      });
-        return;
-    }
-
     openFilePicker();
 }
 
 void MainComponent::openFilePicker()
 {
+    if (openTabs.size() >= 3)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开文件"_u8,
+                                                "最多同时打开 3 个文件，请先关闭一个。"_u8);
+        return;
+    }
+
     chooser = std::make_unique<juce::FileChooser> ("打开音频文件"_u8, juce::File(), audioFileWildcard());
 
     juce::Component::SafePointer<MainComponent> safe (this);
@@ -1242,7 +1594,8 @@ void MainComponent::openUrl (const juce::URL& url)
 #if JUCE_ANDROID
     if (url.getScheme() == "file")
     {
-        loadStagedFile (url.getLocalFile());
+        const auto file = url.getLocalFile();
+        openStagedFile (file, file.getFileName(), false);
         return;
     }
 
@@ -1298,6 +1651,12 @@ void MainComponent::openUrl (const juce::URL& url)
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vs-open");
     dir.createDirectory();
     auto target = dir.getChildFile (safeName);
+    const auto baseStem = target.getFileNameWithoutExtension();
+    const auto baseExt = target.getFileExtension();
+
+    for (int n = 1; target.existsAsFile(); ++n)
+        target = dir.getChildFile (baseStem + "_" + juce::String (n) + baseExt);
+
     target.deleteFile();
 
     std::unique_ptr<juce::WebInputStream> contentStream;
@@ -1332,33 +1691,17 @@ void MainComponent::openUrl (const juce::URL& url)
 
     if (! target.existsAsFile() || target.getSize() == 0)
     {
+        target.deleteFile();
         juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8,
                                                 "读不到这个文件。"_u8);
         return;
     }
 
-    if (stagedFile != juce::File{} && stagedFile != target)
-        stagedFile.deleteFile();
-
-    loadStagedFile (target);
+    openStagedFile (target, name, true);
 #else
-    loadStagedFile (url.getLocalFile());
+    auto file = url.getLocalFile();
+    openStagedFile (file, file.getFileName(), false);
 #endif
-}
-
-void MainComponent::loadStagedFile (const juce::File& file)
-{
-    juce::String error;
-
-    if (! analysisEngine.loadFile (file, error))
-    {
-        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "打开失败"_u8, error);
-        return;
-    }
-
-    stagedFile = file;
-    view.resetForNewDocument();
-    refreshStatus();
 }
 
 } // namespace vs

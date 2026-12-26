@@ -643,10 +643,13 @@ void SpectrogramView::mouseDrag (const juce::MouseEvent& e)
     }
 
     if (drag != ViewDrag::seek || ! plot.contains (e.position))
+    {
         return;
+    }
 
     auto fraction = (e.x - plot.getX()) / plot.getWidth();
-    analysisEngine.seekTo (viewOriginSeconds + static_cast<double> (fraction) * visibleSeconds);
+    const auto target = viewOriginSeconds + static_cast<double> (fraction) * visibleSeconds;
+    analysisEngine.seekTo (target);
 }
 
 double SpectrogramView::normalisedAt (int y, juce::Rectangle<float> plot)
